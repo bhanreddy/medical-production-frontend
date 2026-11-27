@@ -155,7 +155,7 @@ export function LoginScreen({ onNavigate }: LoginScreenProps) {
             <span>{error}</span>
           </div>
         )}
-        <button type="submit" className="login-submit" disabled={isLoading}>
+        <button type="submit" className={resetMode ? "login-submit" : "login-submit login-submit--sign-in"} disabled={isLoading}>
           {isLoading ? (
             <>
               <LoaderCircle

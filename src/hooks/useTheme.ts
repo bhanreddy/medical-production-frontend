@@ -3,6 +3,8 @@ import { create } from 'zustand';
 export type ThemeMode = 'light' | 'dark';
 
 const STORAGE_KEY = 'theme';
+export const THEME_TRANSITION_MS = 1740;
+let themeFadeTimer: number | undefined;
 
 const getStoredTheme = (): ThemeMode | null => {
     try {
@@ -39,11 +41,11 @@ type ThemeStore = {
     toggleTheme: () => void;
 };
 
-export const useThemeStore = create<ThemeStore>((set, get) => ({
-    theme: getInitialTheme(),
-
-    setTheme: (theme: ThemeMode) => {
-        withNoThemeTransition(() => {
+export const useThemeStore = create<ThemeStore>((set, get) => {
+    const saveTheme = (theme: ThemeMode, animate: boolean) => {
+        const root = document.documentElement;
+        if (themeFadeTimer !== undefined) window.clearTimeout(themeFadeTimer);
+        const update = () => {
             applyThemeToDocument(theme);
             try {
                 localStorage.setItem(STORAGE_KEY, theme);
@@ -51,14 +53,30 @@ export const useThemeStore = create<ThemeStore>((set, get) => ({
                 /* ignore */
             }
             set({ theme });
-        });
-    },
+        };
 
-    toggleTheme: () => {
-        const next = get().theme === 'dark' ? 'light' : 'dark';
-        get().setTheme(next);
-    },
-}));
+        if (animate && window.matchMedia && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+            root.classList.remove('no-theme-transition');
+            root.style.setProperty('--theme-fade-duration', `${THEME_TRANSITION_MS}ms`);
+            root.classList.add('theme-color-transition');
+            update();
+            themeFadeTimer = window.setTimeout(() => {
+                root.classList.remove('theme-color-transition');
+                themeFadeTimer = undefined;
+            }, THEME_TRANSITION_MS);
+        } else {
+            root.classList.remove('theme-color-transition');
+            themeFadeTimer = undefined;
+            withNoThemeTransition(update);
+        }
+    };
+
+    return {
+        theme: getInitialTheme(),
+        setTheme: theme => saveTheme(theme, false),
+        toggleTheme: () => saveTheme(get().theme === 'dark' ? 'light' : 'dark', true),
+    };
+});
 
 // Keep multiple windows in agreement without rewriting the storage event back.
 if (typeof window !== 'undefined') {

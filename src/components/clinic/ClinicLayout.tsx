@@ -7,7 +7,6 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import toast from "react-hot-toast";
 import { useAuth } from "../../lib/auth";
 import { useClinicNavHotkeys } from "../../hooks/useClinicNavHotkeys";
-import { useTheme } from "../../hooks/useTheme";
 import { ShopProfileService } from "../../services/shopProfileService";
 import { InventoryAlertService } from "../../services/inventoryAlertService";
 import { useRealtimeEvents } from "../../hooks/useRealtimeEvents";
@@ -25,8 +24,6 @@ import {
   Upload,
   Settings,
   Bell,
-  Sun,
-  Moon,
   AlertTriangle,
   CalendarClock,
   ClipboardList,
@@ -41,14 +38,16 @@ import {
   X,
 } from "lucide-react";
 import { Button } from "../ui/Button";
+import { ThemeToggle } from "../ui/ThemeToggle";
 import { ClinicSidebar } from "./ClinicSidebar";
+import { WorkspacePageSearch } from "./WorkspacePageSearch";
+import { WorkspaceProfileCard } from "./WorkspaceProfileCard";
 import { LiquidSurface } from "../glass/LiquidGlass";
 
 type NavItem = { name: string; path: string; icon: LucideIcon; fKey?: number };
 
 export const ClinicLayout = () => {
   const { signOut, user, session } = useAuth();
-  const { theme, toggleTheme } = useTheme();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const location = useLocation();
@@ -140,11 +139,11 @@ export const ClinicLayout = () => {
 
   const meta = session?.user?.user_metadata as
     Record<string, string | undefined> | undefined;
-  const shopDisplayName =
+  const workspaceName =
     shopProfile?.medical_name?.trim() ||
-    (user as { clinics?: { name?: string } } | null)?.clinics?.name?.trim() ||
-    meta?.shop_name?.trim() ||
-    "Medical shop";
+    user?.clinics?.name?.trim() ||
+    meta?.shop_name?.trim();
+  const shopDisplayName = workspaceName || "Medical shop";
 
   const logoUrl = shopProfile?.logo_url?.trim();
   const showShopLogo = Boolean(logoUrl && failedLogoUrl !== logoUrl);
@@ -224,7 +223,8 @@ export const ClinicLayout = () => {
     { name: "Import data", path: "/settings/import", icon: Upload, fKey: 11 },
   ];
 
-  const activeNav = [...MAIN_NAV, ...PEOPLE_NAV, ...FINANCE_NAV, ...COMMERCIAL_NAV, ...OPERATIONS_NAV, ...SYSTEM_NAV]
+  const navItems = [...MAIN_NAV, ...PEOPLE_NAV, ...FINANCE_NAV, ...COMMERCIAL_NAV, ...OPERATIONS_NAV, ...SYSTEM_NAV];
+  const activeNav = navItems
     .filter((item) => location.pathname === item.path || location.pathname.startsWith(`${item.path}/`))
     .sort((a, b) => b.path.length - a.path.length)[0];
   const pageLabel = location.pathname === '/billing/new' ? 'New invoice'
@@ -311,10 +311,11 @@ export const ClinicLayout = () => {
         inert={mobileMenuOpen || undefined}
       >
         {/* Topbar */}
-        <header className="h-14 bg-bg-surface border-b border-border flex items-center justify-end px-3 sm:px-6 gap-2 sm:gap-4 shrink-0 min-w-0">
+        <header className="workspace-topbar h-14 bg-bg-surface border-b border-border flex items-center justify-end px-3 sm:px-6 gap-2 sm:gap-4 shrink-0 min-w-0">
           <div className="workspace-breadcrumb">
             <span>Workspace</span><ChevronRight size={13} aria-hidden /><strong>{pageLabel}</strong>
           </div>
+          <WorkspacePageSearch key={location.key} pages={navItems} />
           <button
             type="button"
             onClick={handleSync}
@@ -335,32 +336,7 @@ export const ClinicLayout = () => {
               {isSyncing ? "Refreshing..." : "Refresh"}
             </span>
           </button>
-          <button
-            type="button"
-            onClick={() => toggleTheme()}
-            onMouseDown={(e) => e.preventDefault()}
-            title={
-              theme === "dark" ? "Switch to light mode" : "Switch to dark mode"
-            }
-            aria-label={
-              theme === "dark" ? "Switch to light mode" : "Switch to dark mode"
-            }
-            className="h-9 w-9 rounded-lg border border-border bg-surface-elevated hover:bg-surface-alt text-muted hover:text-foreground flex items-center justify-center transition-colors"
-          >
-            {theme === "dark" ? (
-              <Sun
-                className="w-5 h-5 text-warning"
-                strokeWidth={2}
-                aria-hidden
-              />
-            ) : (
-              <Moon
-                className="w-5 h-5 text-foreground/80"
-                strokeWidth={2}
-                aria-hidden
-              />
-            )}
-          </button>
+          <ThemeToggle />
           <button
             type="button"
             ref={alertsTriggerRef}
@@ -378,15 +354,16 @@ export const ClinicLayout = () => {
             )}
           </button>
           <div className="w-px h-6 bg-border mx-1 sm:mx-2 shrink-0" />
-          <div className="text-xs sm:text-sm font-medium min-w-0 flex items-center gap-2 max-w-[45%] sm:max-w-none">
-            <span className="workspace-role text-[10px] text-muted shrink-0">
-              {user?.role}
-            </span>
-            <span className="workspace-user-name truncate text-foreground text-xs">{user?.full_name}</span>
-            <span className="workspace-avatar" title={user?.full_name || 'Account'}>
-              {(user?.full_name || 'User').split(' ').filter(Boolean).slice(0, 2).map((word) => word[0]).join('').toUpperCase()}
-            </span>
-          </div>
+          {user && (
+            <WorkspaceProfileCard
+              key={user.id}
+              name={user.full_name}
+              email={user.email || session?.user.email}
+              role={user.role}
+              workspace={workspaceName}
+              accountId={user.id}
+            />
+          )}
         </header>
 
         {/* Page Content */}

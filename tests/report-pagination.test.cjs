@@ -18,3 +18,30 @@ test('incomplete reports fail explicitly on a page error',async()=>{
  const fetchAll=load(async(_url,{params})=>{if(params.page===2)throw new Error('offline');return {data:{data:[{id:1}],pagination:{totalPages:2}}};});
  await assert.rejects(fetchAll('/expenses'),/offline/);
 });
+
+test('sales history exhausts pagination when the API returns an invoice total', async () => {
+  const records = Array.from({ length: 103 }, (_, id) => ({ id }));
+  const pages = [];
+  const { signal } = new AbortController();
+  const fetchAll = load(async (url, options) => {
+    assert.equal(url, '/sales');
+    assert.equal(options.signal, signal);
+    assert.equal(options.params.from, '2026-11-25T00:00:00.000Z');
+    assert.equal(options.params.to, '2026-11-25T23:59:59.999Z');
+    const { page, limit } = options.params;
+    pages.push(page);
+    return {
+      data: {
+        data: records.slice((page - 1) * limit, page * limit),
+        pagination: { total: records.length },
+      },
+    };
+  });
+
+  const rows = await fetchAll('/sales', {
+    from: '2026-11-25T00:00:00.000Z',
+    to: '2026-11-25T23:59:59.999Z',
+  }, signal);
+  assert.equal(rows.length, records.length);
+  assert.deepEqual(pages, [1, 2]);
+});

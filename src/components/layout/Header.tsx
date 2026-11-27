@@ -2,9 +2,9 @@ import React, { useState, useEffect } from 'react';
 import { useSelector } from 'react-redux';
 import { type RootState } from '../../state/store';
 import { useQueryClient } from '@tanstack/react-query';
-import { useTheme } from '../../hooks/useTheme';
 import { AuthService } from '../../services/authService';
 import { Badge } from '../ui/Badge';
+import { ThemeToggle } from '../ui/ThemeToggle';
 import { BRANDING, HEADER_COPY } from '../../config/appContent';
 import toast from 'react-hot-toast';
 
@@ -14,7 +14,6 @@ export const Header: React.FC = () => {
     const [time, setTime] = useState(new Date().toLocaleTimeString());
     const [isSyncing, setIsSyncing] = useState(false);
     const queryClient = useQueryClient();
-    const { toggleTheme } = useTheme();
 
     const handleSync = async () => {
         if (isSyncing) return;
@@ -112,16 +111,7 @@ export const Header: React.FC = () => {
                         {time}
                     </div>
                 </div>
-                <button
-                    type="button"
-                    title="Toggle theme"
-                    aria-label="Toggle theme"
-                    onMouseDown={e => e.preventDefault()}
-                    onClick={toggleTheme}
-                    className="h-10 w-10 rounded-xl border border-border/80 bg-surface hover:bg-surface-alt text-foreground flex items-center justify-center transition-colors shadow-sm hover:shadow-md"
-                >
-                    <span className="theme-toggle-icon text-lg" aria-hidden="true" />
-                </button>
+                <ThemeToggle />
             </div>
         </header>
     );

@@ -16,8 +16,6 @@ import {
   Users,
   Wallet,
   ChartNoAxesCombined,
-  Activity,
-  Plus,
 } from 'lucide-react';
 import {
   Area,
@@ -27,8 +25,7 @@ import {
   Tooltip,
   XAxis,
 } from 'recharts';
-import { useClinicDashboardData } from '../../hooks/useClinicDashboardData';
-import { useAuth } from '../../lib/auth';
+import { useClinicDashboardData, useClinicRevenueHistory, type DailyRevenue } from '../../hooks/useClinicDashboardData';
 
 function DashboardCard({ children, className = '', ...props }: HTMLAttributes<HTMLDivElement>) {
   return <div {...props} className={`dashboard-card ${className}`}><div className="liquid-content">{children}</div></div>;
@@ -98,23 +95,33 @@ const currency = (value: unknown) => currencyFormatter.format(Number(value) || 0
 
 export function ClinicDashboardView({
   data,
-  name = 'there',
   loading = false,
   error = false,
-  refreshing = false,
   onRefresh,
+  revenueDate,
+  onRevenueDateChange,
+  revenueHistory,
 }: {
   data?: DashboardData;
-  name?: string;
   loading?: boolean;
   error?: boolean;
-  refreshing?: boolean;
   onRefresh?: () => void;
+  revenueDate: string;
+  onRevenueDateChange: (date: string) => void;
+  revenueHistory?: {
+    data?: DailyRevenue;
+    loading: boolean;
+    error: boolean;
+    onRetry: () => void;
+  };
 }) {
   const revealRef = useDashboardReveal();
   const [chartStyle, setChartStyle] = useState<'area' | 'line'>('area');
   const unavailable = error && !data;
-  const bills = Number(data?.today_bills || 0);
+  const revenue = revenueHistory ? revenueHistory.data?.revenue : data?.today_revenue;
+  const bills = Number((revenueHistory ? revenueHistory.data?.bills : data?.today_bills) ?? 0);
+  const revenueLoading = revenueHistory?.loading ?? loading;
+  const revenueUnavailable = revenueHistory ? !revenueHistory.data : unavailable;
   const recentCustomers = [...new Set((data?.recent_sales ?? []).map(sale => sale.customers?.name?.trim()).filter((customer): customer is string => Boolean(customer)))].slice(0, 3);
   const chart =
     data?.daily_chart?.map((point) => ({
@@ -162,52 +169,17 @@ export function ClinicDashboardView({
     (sum, item) => sum + (Number(item.count) || 0),
     0,
   );
-  const hour = new Date().getHours();
-  const greeting =
-    hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
-  const value = (amount: unknown) =>
-    loading ? (
+  const value = (amount: unknown, pending = loading, missing = unavailable) =>
+    pending ? (
       <span className="liquid-skeleton" />
-    ) : error && !data ? (
+    ) : missing ? (
       '—'
     ) : (
       currency(amount)
     );
   return (
     <div ref={revealRef} className="liquid-dashboard nex-dashboard" aria-busy={loading}>
-      <div className="dashboard-heading">
-        <div>
-          <div className="dashboard-eyebrow">
-            <Activity size={13} className="brand-star" aria-hidden /> PHARMACY OVERVIEW
-          </div>
-          <h1>
-            {greeting}, <span>{name}.</span>
-          </h1>
-          {refreshing && !loading && (
-            <p className="dashboard-heading-status" aria-live="polite">
-              Updating your latest figures…
-            </p>
-          )}
-        </div>
-        <div className="dashboard-heading-actions">
-          <span className="dashboard-date">
-            <CalendarDays size={15} />
-            {format(new Date(), 'EEE, dd MMM')}
-          </span>
-          <button
-            className="liquid-icon-button"
-            onClick={onRefresh}
-            disabled={refreshing}
-            aria-label="Refresh dashboard"
-            title="Refresh dashboard"
-          >
-            <RefreshCw
-              size={17}
-              className={refreshing ? 'dashboard-spinning' : ''}
-            />
-          </button>
-        </div>
-      </div>
+      <h1 className="sr-only">Pharmacy dashboard</h1>
       {!loading && !unavailable && alertTotal > 0 && (
         <div className="dashboard-attention-banner" role="status">
           <span className="status-dot" aria-hidden />
@@ -232,35 +204,59 @@ export function ClinicDashboardView({
       <div className="dashboard-hero-row" data-reveal="">
         <DashboardCard className="dashboard-revenue">
           <div className="dashboard-card-heading">
-            <span>
-              <span className="status-dot" /> TODAY AT A GLANCE
-            </span>
-            <span className="dashboard-hero-date"><CalendarDays size={13} aria-hidden />{format(new Date(), 'dd MMM yyyy')}</span>
+            <span>{revenueHistory ? 'Daily revenue' : 'Today’s revenue'}</span>
+            <label className="dashboard-hero-date">
+              <CalendarDays size={13} aria-hidden />
+              <span aria-hidden>{format(new Date(`${revenueDate}T12:00:00`), 'dd MMM yyyy')}</span>
+              <input
+                aria-label="Revenue date"
+                type="date"
+                value={revenueDate}
+                max={format(new Date(), 'yyyy-MM-dd')}
+                onChange={({ currentTarget }) => {
+                  if (currentTarget.value && currentTarget.validity.valid) {
+                    onRevenueDateChange(currentTarget.value);
+                  }
+                }}
+                onClick={(event) => {
+                  if (!event.currentTarget.showPicker) return;
+                  try {
+                    event.currentTarget.showPicker();
+                    event.preventDefault();
+                  } catch {
+                    // Let the native input handle clicks where showPicker is restricted.
+                  }
+                }}
+              />
+            </label>
           </div>
-          <div className="dashboard-hero-body">
-          <div className="dashboard-hero-amount">
-          <div className="revenue-label">Today’s revenue</div>
-          <div className="revenue-value">{value(data?.today_revenue)}</div>
-          </div>
-          <div className="revenue-footer">
-            <div>
-              <span>Invoices created</span>
-              <strong>
-                {loading || unavailable ? '—' : bills.toLocaleString('en-IN')}{' '}
-                <span>bills</span>
-              </strong>
+          <div className="dashboard-hero-body" aria-busy={revenueLoading} aria-live="polite">
+            <div className="revenue-value">{value(revenue, revenueLoading, revenueUnavailable)}</div>
+            <div className="revenue-footer">
+              <div>
+                <span>Invoices created</span>
+                <strong>
+                  {revenueLoading || revenueUnavailable ? '—' : bills.toLocaleString('en-IN')}{' '}
+                  <span>bills</span>
+                </strong>
+              </div>
+              <div>
+                <span>Average bill</span>
+                <strong>
+                  {value(bills ? Number(revenue ?? 0) / bills : 0, revenueLoading, revenueUnavailable)}
+                </strong>
+              </div>
+              <Link to="/billing/new" className="liquid-primary-button">
+                <CirclePlus size={18} /> New sale <ArrowUpRight size={16} />
+              </Link>
             </div>
-            <div>
-              <span>Average bill</span>
-              <strong>
-                {value(bills ? Number(data?.today_revenue || 0) / bills : 0)}
-              </strong>
-            </div>
-            <Link to="/billing/new" className="liquid-primary-button">
-              <CirclePlus size={18} /> New sale <ArrowUpRight size={16} />
-            </Link>
           </div>
-          </div>
+          {revenueHistory?.error && (
+            <p className="dashboard-revenue-error" role="alert">
+              Couldn’t load revenue for this date.{' '}
+              <button type="button" onClick={revenueHistory.onRetry}>Retry</button>
+            </p>
+          )}
         </DashboardCard>
       </div>
       <div className="dashboard-content-grid">
@@ -559,7 +555,8 @@ export function ClinicDashboardView({
             )}
           </div>
         </DashboardCard>
-        <DashboardCard className="dashboard-attention" data-reveal="">
+        <div className="dashboard-stock-column" data-reveal="">
+        <DashboardCard className="dashboard-attention">
           <div className="dashboard-section-heading">
             <div>
               <h2>Stock alerts</h2>
@@ -607,42 +604,47 @@ export function ClinicDashboardView({
             })}
           </div>
           </div>
-          <div className="attention-note">
-            <span
-              className={`status-dot${alertTotal === 0 && !loading && !unavailable ? ' status-dot--success' : ''}`}
-            />
-            <span>
-              {loading || unavailable
-                ? 'Review stock and expiry dates.'
-                : alertTotal === 0
-                  ? 'Stock is up to date.'
-                  : 'Review stock and expiry dates.'}
-            </span>
-          </div>
+          <p className="attention-note">
+            {alertTotal === 0 && !loading && !unavailable
+              ? 'Stock is up to date.'
+              : 'Review stock and expiry dates.'}
+          </p>
         </DashboardCard>
-      </div>
-      <footer className="dashboard-brand-panel" data-reveal="">
-        <div className="dashboard-brand-top">
-          <span className="dashboard-brand-label"><Plus size={20} strokeWidth={2.5} aria-hidden /> Pharmacy workspace</span>
-          <nav aria-label="More pharmacy tools"><Link to="/purchases">Purchases <ArrowUpRight size={13} aria-hidden /></Link><Link to="/shortbook">Reorder <ArrowUpRight size={13} aria-hidden /></Link><Link to="/reports">Reports <ArrowUpRight size={13} aria-hidden /></Link></nav>
+          <nav className="dashboard-stock-shortcuts" aria-label="Stock alert shortcuts">
+            <Link to="/purchases">Purchases <ArrowUpRight size={13} aria-hidden /></Link>
+            <Link to="/billing" aria-label="Record: sales and invoices">Record <ArrowUpRight size={13} aria-hidden /></Link>
+            <Link to="/reports">Reports <ArrowUpRight size={13} aria-hidden /></Link>
+          </nav>
         </div>
-        <div className="dashboard-brand-wordmark">nexsyrus</div>
+      </div>
+      <footer className="dashboard-brand-footer" data-reveal="">
+        <p className="dashboard-brand-message">converting manual work into digital</p>
+        <p className="dashboard-brand-credit">built with love Nexsyrus</p>
       </footer>
     </div>
   );
 }
 
 export const ClinicDashboard = () => {
-  const { user } = useAuth();
-  const { data, isLoading, isError, refetch, isFetching } =
+  const [selectedDate, setSelectedDate] = useState('');
+  const today = format(new Date(), 'yyyy-MM-dd');
+  const revenueDate = selectedDate || today;
+  const history = useClinicRevenueHistory(selectedDate);
+  const { data, isLoading, isError, refetch } =
     useClinicDashboardData();
   return (
     <ClinicDashboardView
       data={data}
-      name={user?.full_name?.split(' ')[0] || 'there'}
       loading={isLoading}
       error={isError}
-      refreshing={isFetching}
+      revenueDate={revenueDate}
+      onRevenueDateChange={(date) => setSelectedDate(date === today ? '' : date)}
+      revenueHistory={selectedDate ? {
+        data: history.data,
+        loading: history.isFetching && !history.data,
+        error: history.isError,
+        onRetry: () => { void history.refetch(); },
+      } : undefined}
       onRefresh={() => {
         void refetch();
       }}

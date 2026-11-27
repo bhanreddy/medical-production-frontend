@@ -1,10 +1,9 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { ArrowUpRight, Moon, ShieldCheck, Sun } from "lucide-react";
-import { useTheme } from "../../hooks/useTheme";
+import { ArrowUpRight, ShieldCheck } from "lucide-react";
+import { ThemeToggle } from "../ui/ThemeToggle";
 import "../../styles/login.css";
 
 export function LoginExperience({ children, recovery = false }: { children: ReactNode; recovery?: boolean }) {
-  const { theme, toggleTheme } = useTheme();
   const [activeImage, setActiveImage] = useState(0);
 
   useEffect(() => {
@@ -35,7 +34,10 @@ export function LoginExperience({ children, recovery = false }: { children: Reac
         <div className="login-story-footer"><span>MADE FOR YOUR EVERYDAY CARE</span><ArrowUpRight size={18} aria-hidden="true" /></div>
       </section>
       <section className="login-entry" aria-labelledby="login-heading">
-        <div className="login-entry-top"><span><ShieldCheck size={15} aria-hidden="true" /> Secure workspace</span><button type="button" className="login-theme-toggle" onClick={toggleTheme} aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}>{theme === "dark" ? <Sun size={18} /> : <Moon size={18} />}</button></div>
+        <div className="login-entry-top">
+          <span><ShieldCheck size={15} aria-hidden="true" /> Secure workspace</span>
+          <ThemeToggle />
+        </div>
         <div className="login-form-wrap">
           <h2 id="login-heading">{recovery ? "Reset your password" : "Welcome back"}</h2>
           <p className="login-description">{recovery ? "Choose a new password for your account." : "Sign in to your pharmacy workspace."}</p>

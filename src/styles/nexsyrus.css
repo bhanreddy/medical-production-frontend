@@ -17,8 +17,6 @@
   --liquid-rose: rgb(var(--danger));
   color: rgb(var(--foreground-strong));
 }
-.nex-dashboard .dashboard-heading h1 { color: rgb(var(--foreground-strong)); }
-.nex-dashboard .dashboard-heading h1 span { color: rgb(var(--primary)); }
 .nex-dashboard h2, .nex-dashboard h3 { color: rgb(var(--foreground-strong)); }
 .nex-dashboard .dashboard-card { position: relative; min-width: 0; background: rgb(var(--surface)); border: 1px solid rgb(var(--border)); border-radius: 14px; box-shadow: 0 2px 5px #18233803; }
 .nex-dashboard .dashboard-revenue {
@@ -34,7 +32,6 @@
 }
 .nex-dashboard .dashboard-revenue::before { display: none; }
 .nex-dashboard .dashboard-card-heading { color: #fff; }
-.nex-dashboard .revenue-label { margin-top: 26px; font-size: 12px; }
 .nex-dashboard .revenue-value { font-size: clamp(32px, 3.3vw, 46px); letter-spacing: -1.5px; }
 .nex-dashboard .revenue-footer { margin-top: 24px; gap: 18px; }
 .nex-dashboard .liquid-primary-button { min-height: 36px; padding: 8px 12px; border-radius: 7px; background: #fff; color: #2457e6; border: 1px solid #fff; box-shadow: none; }
