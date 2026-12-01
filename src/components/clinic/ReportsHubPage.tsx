@@ -290,9 +290,7 @@ export const ReportsHubPage: React.FC = () => {
                             disabled={loading}
                             onClick={() => { setSelected(r.id); setPreview(null); }}
                             aria-pressed={active}
-                            className={`report-option text-left rounded-xl border-2 p-5 transition-all hover:shadow-lg ${
-                                active ? 'border-primary bg-primary/5 shadow-md' : 'border-border bg-bg-surface hover:border-primary/40'
-                            }`}
+                            className="report-option text-left rounded-xl border-2 p-5 hover:shadow-lg"
                         >
                             <div className={`dashboard-symbol tone-${r.tone} mb-3`}>
                                 <Icon className="w-6 h-6" />

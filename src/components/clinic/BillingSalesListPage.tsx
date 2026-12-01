@@ -4,6 +4,7 @@ import { format } from "date-fns";
 import { Plus, Eye, Printer } from "lucide-react";
 import api from "../../lib/api";
 import type { Sale } from "../../core/types";
+import { useScrollReveal } from "../../hooks/useScrollReveal";
 
 import { Card } from "../ui/Card";
 import { Input } from "../ui/Input";
@@ -62,6 +63,7 @@ export const BillingSalesListPage: React.FC = () => {
   const [total, setTotal] = useState(0);
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
+  const revealRef = useScrollReveal(loading ? undefined : rows);
   const pageSize = 25;
 
   useEffect(() => {
@@ -169,8 +171,8 @@ export const BillingSalesListPage: React.FC = () => {
   };
 
   return (
-    <div className="p-8 max-w-7xl mx-auto space-y-6 animate-slideIn">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+    <div ref={revealRef} className="p-8 max-w-7xl mx-auto space-y-6">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between" data-reveal="">
         <div>
           <h1 className="text-2xl font-black text-foreground-strong tracking-tight">
             Sales & invoices
@@ -186,7 +188,7 @@ export const BillingSalesListPage: React.FC = () => {
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <Card className="p-4">
+        <Card className="p-4" data-reveal="">
           <p className="text-label font-bold text-muted uppercase text-xs tracking-wider">
             Billed on this page
           </p>
@@ -194,7 +196,7 @@ export const BillingSalesListPage: React.FC = () => {
             {formatInr(totals.billed, 2)}
           </p>
         </Card>
-        <Card className="p-4">
+        <Card className="p-4" data-reveal="">
           <p className="text-label font-bold text-muted uppercase text-xs tracking-wider">
             Received on this page
           </p>
@@ -202,7 +204,7 @@ export const BillingSalesListPage: React.FC = () => {
             {formatInr(totals.received, 2)}
           </p>
         </Card>
-        <Card className="p-4">
+        <Card className="p-4" data-reveal="">
           <p className="text-label font-bold text-muted uppercase text-xs tracking-wider">
             Outstanding on this page
           </p>
@@ -213,7 +215,7 @@ export const BillingSalesListPage: React.FC = () => {
       </div>
 
       <Card className="p-4 space-y-4">
-        <div className="flex flex-col md:flex-row gap-3 md:items-center">
+        <div className="flex flex-col md:flex-row gap-3 md:items-center" data-reveal="">
           <Input
             placeholder="Search invoice, customer, payment…"
             aria-label="Search invoices"
@@ -309,7 +311,7 @@ export const BillingSalesListPage: React.FC = () => {
               </TableRow>
             ) : (
               rows.map((r) => (
-                <TableRow key={r.id}>
+                <TableRow key={r.id} data-reveal="">
                   <TableCell className="font-mono font-bold">
                     {r.invoice_number}
                   </TableCell>
@@ -355,7 +357,7 @@ export const BillingSalesListPage: React.FC = () => {
             )}
           </TableBody>
         </Table>
-        <div className="flex items-center justify-between text-sm text-muted">
+        <div className="flex items-center justify-between text-sm text-muted" data-reveal="">
           <span aria-live="polite">
             {total} invoices · Page {page} of{" "}
             {Math.max(1, Math.ceil(total / pageSize))}

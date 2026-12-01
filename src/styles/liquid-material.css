@@ -25,7 +25,7 @@ body, .clinic-liquid-shell, .admin-workspace, .auth-workspace { background: var(
 .clinic-liquid-shell > aside, .admin-workspace > aside, .clinic-liquid-shell > div > header {
   background: rgb(var(--surface)); border-color: rgb(var(--border)); box-shadow: none;
 }
-.clinic-liquid-shell > aside nav a[aria-current='page'], .admin-workspace nav a[aria-current='page'] {
+.admin-workspace nav a[aria-current='page'] {
   background: rgb(var(--primary) / .08); box-shadow: inset 3px 0 rgb(var(--primary));
 }
 .glass-button { position: relative; overflow: hidden; border-radius: 8px; box-shadow: none; background-image: none; }
@@ -33,7 +33,6 @@ body, .clinic-liquid-shell, .admin-workspace, .auth-workspace { background: var(
 .glass-input, .premium-content :is(input:not([type="checkbox"]):not([type="radio"]), select, textarea) {
   background: rgb(var(--surface)); box-shadow: none; border-radius: 8px;
 }
-.premium-content .report-option[aria-pressed='true'] { border-color: rgb(var(--primary)); background: rgb(var(--primary) / .06); box-shadow: none; }
 .glass-dialog { background: rgb(var(--surface)); border-color: rgb(var(--border)); border-radius: 14px; box-shadow: 0 16px 48px rgb(var(--overlay) / .14); }
 .glass-dialog > :last-child { border-bottom-left-radius: 14px; border-bottom-right-radius: 14px; }
 .auth-frame { max-width: 460px; padding: 32px; background: rgb(var(--surface)); border: 1px solid rgb(var(--border)); border-radius: 14px; box-shadow: none; }

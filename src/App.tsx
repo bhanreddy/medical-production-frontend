@@ -58,19 +58,12 @@ const InventoryPageShell = lazy(() => import('./components/clinic/EmbeddedClinic
 const ShortbookPage = lazy(() => import('./components/clinic/ShortbookPage').then(module => ({ default: module.ShortbookPage })));
 const SettingsScreen = lazy(() => import('./components/Settings/SettingsScreen').then(module => ({ default: module.SettingsScreen })));
 const PriceBooksPage = lazy(() => import('./components/Commercial/PriceBooksPage').then(module => ({ default: module.PriceBooksPage })));
-const PromotionsPage = lazy(() => import('./components/Commercial/PromotionsPage').then(module => ({ default: module.PromotionsPage })));
-const CouponsPage = lazy(() => import('./components/Commercial/CouponsPage').then(module => ({ default: module.CouponsPage })));
 const LoyaltyAdminPage = lazy(() => import('./components/Commercial/LoyaltyAdminPage').then(module => ({ default: module.LoyaltyAdminPage })));
-const SupplierSchemesPage = lazy(() => import('./components/Commercial/SupplierSchemesPage').then(module => ({ default: module.SupplierSchemesPage })));
 const PrescriptionQueuePage = lazy(() => import('./components/Prescriptions/PrescriptionQueuePage').then(module => ({ default: module.PrescriptionQueuePage })));
 const PatientMedicationHistoryPage = lazy(() => import('./components/Prescriptions/PatientMedicationHistoryPage').then(module => ({ default: module.PatientMedicationHistoryPage })));
 const InventoryCommandCenter = lazy(() => import('./components/Inventory/InventoryCommandCenter').then(module => ({ default: module.InventoryCommandCenter })));
-const StocktakePage = lazy(() => import('./components/Inventory/StocktakePage').then(module => ({ default: module.StocktakePage })));
 const ExpiryRecallPage = lazy(() => import('./components/Inventory/ExpiryRecallPage').then(module => ({ default: module.ExpiryRecallPage })));
 const ReorderShortbookPage = lazy(() => import('./components/Inventory/ReorderShortbookPage').then(module => ({ default: module.ReorderShortbookPage })));
-const ProcurementCommandCenter = lazy(() => import('./components/Procurement/ProcurementCommandCenter').then(module => ({ default: module.ProcurementCommandCenter })));
-const TransfersCommandCenter = lazy(() => import('./components/Transfers/TransfersCommandCenter').then(module => ({ default: module.TransfersCommandCenter })));
-const OrdersCommandCenter = lazy(() => import('./components/Orders/OrdersCommandCenter').then(module => ({ default: module.OrdersCommandCenter })));
 
 const router = createBrowserRouter([
     {
@@ -112,16 +105,10 @@ const router = createBrowserRouter([
                     { path: 'dashboard', element: <ClinicDashboard /> },
                     { path: 'billing', element: <BillingSalesListPage /> },
                     { path: 'billing/new', element: <WebPos /> },
-                    { path: 'orders', element: <OrdersCommandCenter /> },
-                    { path: 'delivery', element: <OrdersCommandCenter fulfilment="HOME_DELIVERY" /> },
-                    { path: 'procurement', element: <ProcurementCommandCenter /> },
-                    { path: 'transfers', element: <TransfersCommandCenter /> },
-                    { path: 'warehouse', element: <TransfersCommandCenter initialTab="warehouse" /> },
                     { path: 'purchases', element: <PurchasesListPage /> },
                     { path: 'purchases/new', element: <PurchaseWorkflowPage /> },
                     { path: 'inventory', element: <InventoryPageShell /> },
                     { path: 'inventory/command-center', element: <InventoryCommandCenter /> },
-                    { path: 'inventory/stocktake', element: <StocktakePage /> },
                     { path: 'inventory/expiry-recall', element: <ExpiryRecallPage /> },
                     { path: 'inventory/reorder', element: <ReorderShortbookPage /> },
                     { path: 'inventory/classic', element: <InventoryPageShell /> },
@@ -133,10 +120,7 @@ const router = createBrowserRouter([
                     { path: 'expenses', element: <ExpensesListPage /> },
                     { path: 'reports', element: <ReportsHubPage /> },
                     { path: 'price-books', element: <PriceBooksPage /> },
-                    { path: 'promotions', element: <PromotionsPage /> },
-                    { path: 'coupons', element: <CouponsPage /> },
                     { path: 'loyalty', element: <LoyaltyAdminPage /> },
-                    { path: 'supplier-schemes', element: <SupplierSchemesPage /> },
                     { path: 'alerts', element: <ExpiryAlertsScreen /> },
                     { path: 'analytics', element: <BusinessAnalyticsScreen /> },
                     { path: 'settings', element: <SettingsScreen /> },

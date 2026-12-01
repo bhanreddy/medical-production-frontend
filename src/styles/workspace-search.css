@@ -75,6 +75,7 @@
 
 @media (max-width: 760px) {
   .clinic-liquid-shell .workspace-topbar { height: auto; min-height: 56px; flex-wrap: wrap; padding-block: 6px 8px; }
+  .workspace-topbar .workspace-breadcrumb { flex: 1 1 0; }
   .workspace-page-search { order: 1; flex: 0 0 100%; }
   .workspace-page-search-field input { font-size: 16px; }
 }

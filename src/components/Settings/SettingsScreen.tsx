@@ -30,6 +30,7 @@ export const SettingsScreen: React.FC = () => {
     const [isLoading, setIsLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [status, setStatus] = useState<string | null>(null);
+    const [backupFeedback, setBackupFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
     const restoreInputRef = useRef<HTMLInputElement>(null);
 
@@ -127,29 +128,25 @@ export const SettingsScreen: React.FC = () => {
     };
 
     const exportBackup = async () => {
-        setError(null);
-        setStatus(null);
+        setBackupFeedback(null);
         setIsLoading(true);
         try {
             const blob = await BackupService.exportData();
             BackupService.downloadBackup(blob);
-            setStatus('Backup exported');
-        } catch (e: any) {
-            setError(e?.message || 'Export failed');
+            setBackupFeedback({ type: 'success', message: 'Backup exported' });
+        } catch (e: unknown) {
+            setBackupFeedback({ type: 'error', message: e instanceof Error ? e.message : 'Export failed' });
         } finally {
             setIsLoading(false);
         }
     };
 
     const requestRestore = () => {
-        setError(null);
-        setStatus(null);
+        setBackupFeedback(null);
         restoreInputRef.current?.click();
     };
 
     const onRestoreFileSelected = async (file: File | null) => {
-        setError(null);
-        setStatus(null);
         if (!file) return;
 
         const ok = window.confirm('Restore will overwrite local data and reload the app. Continue?');
@@ -158,8 +155,8 @@ export const SettingsScreen: React.FC = () => {
         setIsLoading(true);
         try {
             await BackupService.restoreData(file);
-        } catch (e: any) {
-            setError(e?.message || 'Restore failed');
+        } catch (e: unknown) {
+            setBackupFeedback({ type: 'error', message: e instanceof Error ? e.message : 'Restore failed' });
         } finally {
             setIsLoading(false);
         }
@@ -189,70 +186,43 @@ export const SettingsScreen: React.FC = () => {
                 </div>
             )}
 
-            <div className="grid grid-cols-1 min-w-0 xl:grid-cols-3 gap-4 auto-rows-min items-start">
-                <Card className="p-4 sm:p-6 flex flex-col gap-4 min-w-0 xl:col-span-2">
+            <div className="grid grid-cols-1 min-w-0 xl:grid-cols-2 gap-4 auto-rows-min items-start xl:items-stretch">
+                <Card className="p-4 min-w-0">
                     <MedicalProfileCard />
                 </Card>
 
-                <Card className="p-4 sm:p-6 flex flex-col gap-4 min-w-0">
-                    <div className="flex items-center justify-between gap-2">
-                        <h2 className="text-sm font-bold text-muted uppercase tracking-wider">Sales rules</h2>
-                        <Badge variant="primary">Live</Badge>
-                    </div>
-                    <div className="rounded-lg border border-border bg-bg-primary p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-                        <div>
-                            <p className="text-xs font-bold text-muted uppercase tracking-wider">Allow expired sale</p>
-                            <p className="text-xs text-muted mt-1">Controls FEFO allocation behavior.</p>
+                <Card className="p-4 sm:p-6 grid gap-4 min-w-0">
+                    <section className="grid gap-4" aria-labelledby="settings-sales-rules">
+                        <div className="flex items-center justify-between gap-2">
+                            <h2 id="settings-sales-rules" className="text-sm font-bold text-muted uppercase tracking-wider">Sales rules</h2>
+                            <span className="text-xs font-semibold text-primary">Live</span>
                         </div>
-                        <Button
-                            role="switch"
-                            aria-checked={allowExpiredSale}
-                            aria-label="Allow expired sale"
-                            variant={allowExpiredSale ? 'danger' : 'secondary'}
-                            onClick={toggleAllowExpiredSale}
-                            disabled={isLoading}
-                        >
-                            <span className={`relative inline-flex h-5 w-9 rounded-full ${allowExpiredSale ? 'bg-white/25' : 'bg-border'}`} aria-hidden>
-                                <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow-sm transition-transform ${allowExpiredSale ? 'translate-x-[18px]' : 'translate-x-0.5'}`} />
-                            </span>
-                        </Button>
-                    </div>
-                </Card>
-
-                <Card className="p-4 sm:p-6 flex flex-col gap-4 min-w-0">
-                    <div className="flex items-center justify-between gap-2">
-                        <h2 className="text-sm font-bold text-muted uppercase tracking-wider">Backup</h2>
-                        <Badge variant="warning">Manual</Badge>
-                    </div>
-                    <div className="rounded-lg border border-border bg-bg-primary p-4 flex flex-col gap-4">
-                        <p className="text-xs text-muted leading-relaxed">
-                            Export creates a JSON backup. Restore overwrites local data and reloads.
-                        </p>
-                        <div className="flex flex-wrap items-center gap-2">
-                            <Button variant="primary" onClick={exportBackup} isLoading={isLoading}>
-                                Export
+                        <div className="rounded-lg border border-border p-4 flex items-center justify-between gap-3 sm:gap-4">
+                            <div className="min-w-0">
+                                <p className="text-xs font-bold text-muted uppercase tracking-wider">Allow expired sale</p>
+                                <p className="text-xs text-muted mt-1">Controls FEFO allocation behavior.</p>
+                            </div>
+                            <Button
+                                role="switch"
+                                aria-checked={allowExpiredSale}
+                                aria-label="Allow expired sale"
+                                variant={allowExpiredSale ? 'danger' : 'secondary'}
+                                onClick={toggleAllowExpiredSale}
+                                disabled={isLoading}
+                            >
+                                <span className={`relative inline-flex h-5 w-9 rounded-full ${allowExpiredSale ? 'bg-white/25' : 'bg-border'}`} aria-hidden>
+                                    <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow-sm transition-transform ${allowExpiredSale ? 'translate-x-[18px]' : 'translate-x-0.5'}`} />
+                                </span>
                             </Button>
-                            <Button variant="danger" onClick={requestRestore} disabled={isLoading}>
-                                Restore
-                            </Button>
-                            <input
-                                ref={restoreInputRef}
-                                type="file"
-                                accept="application/json,.json"
-                                className="hidden"
-                                onChange={e => onRestoreFileSelected(e.target.files?.[0] ?? null)}
-                            />
                         </div>
-                    </div>
-                </Card>
+                    </section>
 
-                <Card className="p-4 sm:p-6 flex flex-col gap-4 min-w-0 xl:col-span-3">
-                    <div className="flex items-center justify-between flex-wrap gap-2">
-                        <h2 className="text-sm font-bold text-muted uppercase tracking-wider">Stock alerts</h2>
-                        <Badge variant="primary">IndexedDB</Badge>
-                    </div>
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                        <div className="rounded-lg border border-border bg-bg-primary p-4 space-y-3">
+                    <section className="grid gap-4 border-t border-border pt-4" aria-labelledby="settings-stock-alerts">
+                        <div className="flex items-center justify-between flex-wrap gap-2">
+                            <h2 id="settings-stock-alerts" className="text-sm font-bold text-muted uppercase tracking-wider">Stock alerts</h2>
+                            <span className="text-xs font-semibold text-primary">IndexedDB</span>
+                        </div>
+                        <div className="rounded-lg border border-border p-4 space-y-3">
                             <p className="text-xs font-bold text-muted uppercase tracking-wider">Expiry warning window (days)</p>
                             <p className="text-xs text-muted leading-relaxed">
                                 Batches expiring within this window count toward header badges and startup alert.
@@ -269,71 +239,99 @@ export const SettingsScreen: React.FC = () => {
                                 </Button>
                             </div>
                         </div>
-                        <div className="rounded-lg border border-border bg-bg-primary p-4 space-y-2">
-                            <p className="text-xs font-bold text-muted uppercase tracking-wider">Low stock</p>
-                            <p className="text-xs text-muted leading-relaxed">
-                                Each medicine uses its own min stock alert from Medicine Master. Inventory compares on-hand qty to that threshold.
-                            </p>
-                        </div>
-                    </div>
+                    </section>
                 </Card>
 
-                <Card className="p-4 sm:p-6 flex flex-col gap-4 min-w-0 xl:col-span-3">
+                <Card className="p-4 flex flex-col gap-2 min-w-0 self-start">
                     <div className="flex items-center justify-between flex-wrap gap-2">
                         <h2 className="text-sm font-bold text-muted uppercase tracking-wider">Payment settings</h2>
-                        <Badge variant="primary">UPI</Badge>
+                        <span className="text-xs font-semibold text-primary">UPI</span>
                     </div>
-                    <p className="text-xs text-muted leading-relaxed">
-                        Store your VPA for customer UPI payments. Used on the billing screen to generate a dynamic pay QR per bill.
-                    </p>
-                    <div className="grid grid-cols-1 min-w-0 lg:grid-cols-2 gap-4 sm:gap-6">
-                        <div className="rounded-lg border border-border bg-bg-primary p-4 space-y-3 min-w-0">
-                            <Input
-                                label="UPI ID"
-                                placeholder="pharmacy@upi or 9876543210@paytm"
-                                value={upiDraft}
-                                onChange={e => {
-                                    setUpiDraft(e.target.value);
-                                    setUpiFieldError(validateUpiFormat(e.target.value));
-                                }}
-                                error={upiFieldError || undefined}
-                            />
-                            <Button variant="primary" onClick={saveUpiSettings} disabled={isLoading}>
-                                Save UPI ID
-                            </Button>
-                        </div>
-                        <div className="rounded-lg border border-border bg-bg-primary p-4 flex flex-col items-center justify-center gap-3 min-h-[180px] sm:min-h-[200px] min-w-0 w-full">
-                            <p className="text-xs font-bold text-muted uppercase tracking-wider">Live preview</p>
-                            {UPI_PATTERN.test(upiDraft.trim()) ? (
-                                <>
-                                    <div className="bg-white p-2 rounded-lg border border-border">
-                                        <QRCodeSVG
-                                            value={buildUpiPaymentUri({
-                                                vpa: upiDraft.trim(),
-                                                payeeName: shopName,
-                                                amount: 1,
-                                            })}
-                                            size={120}
-                                        />
-                                    </div>
-                                    <span className="text-[10px] font-bold text-muted text-center">{PAYMENT_COPY.upiQrPreviewNote}</span>
-                                </>
-                            ) : (
-                                <span className="text-sm text-muted text-center">Enter a valid UPI ID to preview QR</span>
-                            )}
-                        </div>
+                    <div className="flex flex-col items-center gap-1.5 text-center">
+                        <p className="text-xs font-bold text-muted uppercase tracking-wider">Live preview</p>
+                        {UPI_PATTERN.test(upiDraft.trim()) ? (
+                            <>
+                                <div className="bg-white p-2 rounded-lg border border-border">
+                                    <QRCodeSVG
+                                        value={buildUpiPaymentUri({
+                                            vpa: upiDraft.trim(),
+                                            payeeName: shopName,
+                                            amount: 1,
+                                        })}
+                                        size={120}
+                                        title="Sample UPI payment QR code"
+                                    />
+                                </div>
+                                <span className="text-[10px] font-bold text-muted">{PAYMENT_COPY.upiQrPreviewNote}</span>
+                            </>
+                        ) : (
+                            <p className="text-sm text-muted">Enter a valid UPI ID to preview QR</p>
+                        )}
+                    </div>
+                    <div className="flex flex-wrap items-end gap-2 border-t border-border pt-3">
+                        <Input
+                            label="UPI ID"
+                            placeholder="pharmacy@upi or 9876543210@paytm"
+                            value={upiDraft}
+                            onChange={e => {
+                                setUpiDraft(e.target.value);
+                                setUpiFieldError(validateUpiFormat(e.target.value));
+                            }}
+                            error={upiFieldError || undefined}
+                            containerClassName="min-w-[12rem] flex-1"
+                        />
+                        <Button variant="primary" onClick={saveUpiSettings} disabled={isLoading}>
+                            Save UPI ID
+                        </Button>
                     </div>
                 </Card>
 
-                <Card className="p-4 sm:p-6 flex flex-col gap-3 min-w-0 xl:col-span-3 border-dashed opacity-95">
-                    <div className="flex items-center justify-between flex-wrap gap-2">
-                        <h2 className="text-sm font-bold text-muted uppercase tracking-wider">Cloud backup</h2>
-                        <Badge variant="warning">Coming soon</Badge>
-                    </div>
-                    <p className="text-xs text-muted leading-relaxed">
-                        Encrypted cloud sync for multi-terminal shops will appear here. Local JSON export remains the supported backup today.
-                    </p>
-                </Card>
+                <div className="grid min-w-0 gap-4 self-start">
+                    <Card className="p-4 flex flex-col gap-3 min-w-0">
+                        <div className="flex items-center justify-between gap-2">
+                            <h2 className="text-sm font-bold text-muted uppercase tracking-wider">Backup</h2>
+                            <Badge variant="warning">Manual</Badge>
+                        </div>
+                        <div className="rounded-lg border border-border p-4 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 sm:grid-cols-1 sm:gap-4">
+                            <p className="text-xs text-muted leading-relaxed">
+                                Export creates a JSON backup. Restore overwrites local data and reloads.
+                            </p>
+                            <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+                                <Button variant="primary" onClick={exportBackup} isLoading={isLoading}>
+                                    Export
+                                </Button>
+                                <Button variant="danger" className="bg-[crimson] text-white" onClick={requestRestore} disabled={isLoading}>
+                                    Restore
+                                </Button>
+                                <input
+                                    ref={restoreInputRef}
+                                    type="file"
+                                    accept="application/json,.json"
+                                    className="hidden"
+                                    onChange={e => onRestoreFileSelected(e.target.files?.[0] ?? null)}
+                                />
+                            </div>
+                            {backupFeedback && (
+                                <p
+                                    role={backupFeedback.type === 'error' ? 'alert' : 'status'}
+                                    className={`col-span-full text-xs font-semibold ${backupFeedback.type === 'error' ? 'text-danger' : 'text-success'}`}
+                                >
+                                    {backupFeedback.message}
+                                </p>
+                            )}
+                        </div>
+                    </Card>
+
+                    <Card className="p-4 flex flex-col gap-2 min-w-0 border-dashed opacity-95">
+                        <div className="flex items-center justify-between flex-wrap gap-2">
+                            <h2 className="text-sm font-bold text-muted uppercase tracking-wider">Cloud backup</h2>
+                            <Badge variant="warning">Coming soon</Badge>
+                        </div>
+                        <p className="text-xs text-muted leading-relaxed">
+                            Encrypted cloud sync for multi-terminal shops will appear here. Local JSON export remains the supported backup today.
+                        </p>
+                    </Card>
+                </div>
             </div>
         </div>
     );
@@ -435,46 +433,92 @@ const MedicalProfileCard = () => {
         );
     }
 
-    return (
-        <div className="flex flex-col gap-6 min-w-0">
-            <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between min-w-0">
-                <div className="flex flex-col sm:flex-row items-start gap-4 min-w-0 flex-1">
-                    <div
-                        className="relative w-16 h-16 shrink-0 rounded-full border-2 border-border bg-bg-primary overflow-hidden group cursor-pointer"
-                        onClick={() => logoInputRef.current?.click()}
-                    >
-                        {profile.logo_url ? (
-                            <img src={profile.logo_url} alt="Logo" className="w-full h-full object-contain" />
-                        ) : (
-                            <div className="w-full h-full flex items-center justify-center text-2xl">🏥</div>
-                        )}
-                        <div className="absolute inset-0 bg-black/50 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
-                            <span className="text-[8px] font-black uppercase text-white tracking-widest text-center px-1">Change Logo</span>
-                        </div>
-                    </div>
-                    <input
-                        ref={logoInputRef}
-                        type="file"
-                        className="hidden"
-                        accept="image/png,image/jpeg,image/webp"
-                        onChange={(e) => handleLogoSelect(e.target.files?.[0] || null)}
-                    />
+    const locality = [profile.city, profile.state].filter(Boolean).join(', ');
+    const postalLine = [locality, profile.pincode].filter(Boolean).join(' - ');
+    const address = [profile.address_line_1, profile.address_line_2, postalLine].filter(Boolean).join('\n');
 
-                    <div className="min-w-0 flex-1">
-                        <p className="text-lg font-black text-foreground-strong tracking-tight break-words">{profile.medical_name}</p>
-                        <p className="text-xs text-muted mt-1">
-                            {profile.verified ? 'Verified business' : 'Unverified'}
-                        </p>
+    return (
+        <div className="flex flex-col gap-4 min-w-0">
+            <div className="flex items-center gap-3 min-w-0">
+                <div
+                    className="relative size-12 shrink-0 rounded-full border-2 border-border bg-bg-primary overflow-hidden group cursor-pointer"
+                    onClick={() => logoInputRef.current?.click()}
+                >
+                    {profile.logo_url ? (
+                        <img src={profile.logo_url} alt="Logo" className="w-full h-full object-contain" />
+                    ) : (
+                        <div className="w-full h-full flex items-center justify-center text-xl">🏥</div>
+                    )}
+                    <div className="absolute inset-0 bg-black/50 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
+                        <span className="text-[8px] font-black uppercase text-white tracking-widest text-center px-1">Change Logo</span>
                     </div>
                 </div>
-                <Badge variant={profile.verified ? 'success' : 'warning'} className="shrink-0 self-start sm:self-center">
-                    {profile.verified ? 'Online' : 'Offline Mode'}
-                </Badge>
+                <input
+                    ref={logoInputRef}
+                    type="file"
+                    className="hidden"
+                    accept="image/png,image/jpeg,image/webp"
+                    onChange={(e) => handleLogoSelect(e.target.files?.[0] || null)}
+                />
+
+                <div className="min-w-0 flex-1">
+                    <p className="text-base font-black text-foreground-strong tracking-tight break-words">{profile.medical_name}</p>
+                    <p className="text-xs text-muted mt-1">
+                        {profile.verified ? 'Verified business' : 'Unverified'}
+                    </p>
+                </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 min-w-0">
+            <div className="p-3 rounded-lg border border-border">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                    <div id="medical-profile-phone-label" className="text-[10px] font-bold text-muted uppercase">Customer Support Phone</div>
+                    {!isEditingPhone ? (
+                        <button
+                            type="button"
+                            onClick={() => setIsEditingPhone(true)}
+                            className="text-[10px] font-black text-primary uppercase hover:underline"
+                        >
+                            Edit
+                        </button>
+                    ) : (
+                        <div className="flex gap-2">
+                            <button
+                                type="button"
+                                onClick={handleSavePhone}
+                                disabled={loading}
+                                className="text-[10px] font-black text-success uppercase hover:underline"
+                            >
+                                Save
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setIsEditingPhone(false)}
+                                className="text-[10px] font-black text-muted uppercase hover:underline"
+                            >
+                                Cancel
+                            </button>
+                        </div>
+                    )}
+                </div>
+
+                {isEditingPhone ? (
+                    <input
+                        type="tel"
+                        aria-labelledby="medical-profile-phone-label"
+                        className="w-full min-w-0 max-w-full bg-bg-surface border border-border rounded-md px-2 py-1.5 font-mono font-bold text-sm sm:text-base"
+                        value={phoneDraft}
+                        onChange={e => setPhoneDraft(e.target.value)}
+                    />
+                ) : (
+                    <div className="font-mono text-base sm:text-lg font-black text-foreground-strong tracking-wide break-all">
+                        {profile.phone_number}
+                    </div>
+                )}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 min-w-0">
                 {/* LEGAL (LOCKED) */}
-                <div className="space-y-4">
+                <div className="space-y-3">
                     <h4 className="text-xs font-bold text-muted uppercase tracking-wider border-b border-border pb-2">Legal identity (locked)</h4>
 
                     <div>
@@ -482,7 +526,7 @@ const MedicalProfileCard = () => {
                         <div className="font-bold text-foreground">{profile.owner_name}</div>
                     </div>
 
-                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 min-w-0">
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 min-w-0">
                         <div>
                             <div className="text-[10px] font-bold text-muted uppercase">GST Number</div>
                             <div className="font-mono text-sm font-bold text-foreground break-all">{profile.gst_number}</div>
@@ -494,63 +538,18 @@ const MedicalProfileCard = () => {
                     </div>
                 </div>
 
-                {/* CONTACT & ADDRESS */}
-                <div className="space-y-4">
-                    <h4 className="text-xs font-bold text-muted uppercase tracking-wider border-b border-border pb-2">Location & contact</h4>
+                {/* ADDRESS */}
+                <div className="space-y-3">
+                    <h4 className="text-xs font-bold text-muted uppercase tracking-wider border-b border-border pb-2">Location</h4>
 
                     <div>
                         <div className="text-[10px] font-bold text-muted uppercase">Registered Address</div>
-                        <div className="font-medium text-foreground text-sm opacity-80 break-words">
-                            {profile.address_line_1}<br />
-                            {profile.address_line_2 && <>{profile.address_line_2}<br /></>}
-                            {profile.city}, {profile.state} - {profile.pincode}
+                        <div className="font-medium text-foreground text-sm opacity-80 break-words whitespace-pre-line">
+                            {address || '—'}
                         </div>
                     </div>
 
-                    <div className="bg-bg-primary p-3 rounded-lg border border-border">
-                        <div className="flex justify-between items-center mb-1">
-                            <div className="text-[10px] font-bold text-muted uppercase">Customer Support Phone</div>
-                            {!isEditingPhone ? (
-                                <button
-                                    onClick={() => setIsEditingPhone(true)}
-                                    className="text-[10px] font-black text-primary uppercase hover:underline"
-                                >
-                                    Edit
-                                </button>
-                            ) : (
-                                <div className="flex gap-2">
-                                    <button
-                                        onClick={handleSavePhone}
-                                        disabled={loading}
-                                        className="text-[10px] font-black text-success uppercase hover:underline"
-                                    >
-                                        Save
-                                    </button>
-                                    <button
-                                        onClick={() => setIsEditingPhone(false)}
-                                        className="text-[10px] font-black text-muted uppercase hover:underline"
-                                    >
-                                        Cancel
-                                    </button>
-                                </div>
-                            )}
-                        </div>
-
-                        {isEditingPhone ? (
-                            <input
-                                className="w-full min-w-0 max-w-full bg-bg-surface border border-border rounded-md px-2 py-1.5 font-mono font-bold text-sm sm:text-base"
-                                value={phoneDraft}
-                                onChange={e => setPhoneDraft(e.target.value)}
-                            />
-                        ) : (
-                            <div className="font-mono text-base sm:text-lg font-black text-foreground-strong tracking-wide break-all">
-                                {profile.phone_number}
-                            </div>
-                        )}
-                    </div>
                 </div>
-
-
             </div>
         </div>
     );

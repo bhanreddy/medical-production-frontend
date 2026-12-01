@@ -1,31 +1,70 @@
-import React, { useState, useEffect } from 'react';
-import { 
-  ShoppingBag, 
-  RefreshCw, 
-  Warehouse, 
-  Truck, 
-  Users, 
-  Stethoscope, 
+import { useEffect, useState } from 'react';
+import {
+  Bookmark,
+  Layers,
+  MapPin,
+  Package,
+  RefreshCw,
+  Stethoscope,
+  Truck,
+  Users,
+  Warehouse,
 } from 'lucide-react';
-import api from '../../lib/api';
 import toast from 'react-hot-toast';
+import api from '../../lib/api';
+import { Badge } from '../ui/Badge';
+import { Button } from '../ui/Button';
+import { Card } from '../ui/Card';
+import '../../styles/reorder-shortbook.css';
 
-export const ReorderShortbookPage: React.FC = () => {
+type ReorderRecommendation = {
+  medicineId: string;
+  medicineName: string;
+  reason?: string;
+  availableStock: number;
+  avgDailyDemand: number;
+  daysOfCover: number;
+  reorderPoint: number;
+  calculatedDeficit: number;
+  packSize: number;
+  recommendedQuantity: number;
+  recommendedType: string;
+  warehouseAvailableUnits?: number;
+  minimumOrderQuantity?: number;
+};
+
+type ShortbookItem = {
+  medicineId: string;
+  medicineName: string;
+  genericName?: string;
+  totalQuantityNeeded: number;
+  requestCount: number;
+  customerRequestCount: number;
+  prescriptionShortageCount: number;
+  sources?: string[];
+  preferredSupplierName?: string;
+  firstRequestedAt?: string;
+  lastRequestedAt?: string;
+};
+
+const WAREHOUSE_CANDIDATE = 'WAREHOUSE_REPLENISHMENT_CANDIDATE';
+
+export const ReorderShortbookPage = () => {
   const [activeTab, setActiveTab] = useState<'REORDER' | 'SHORTBOOK'>('REORDER');
-  const [loading, setLoading] = useState(false);
-  const [reorders, setReorders] = useState<any[]>([]);
-  const [shortbookItems, setShortbookItems] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [reorders, setReorders] = useState<ReorderRecommendation[]>([]);
+  const [shortbookItems, setShortbookItems] = useState<ShortbookItem[]>([]);
 
   const loadData = async () => {
     try {
       setLoading(true);
       const [reRes, sbRes] = await Promise.all([
-        api.get('/inventory/reorder-recommendations'),
-        api.get('/shortbook/consolidated'),
+        api.get<{ data: ReorderRecommendation[] }>('/inventory/reorder-recommendations'),
+        api.get<{ data: ShortbookItem[] }>('/shortbook/consolidated'),
       ]);
       setReorders(reRes.data?.data || []);
       setShortbookItems(sbRes.data?.data || []);
-    } catch (err) {
+    } catch {
       toast.error('Failed to load replenishment intelligence');
     } finally {
       setLoading(false);
@@ -33,118 +72,137 @@ export const ReorderShortbookPage: React.FC = () => {
   };
 
   useEffect(() => {
-    loadData();
+    void loadData();
   }, []);
+
+  const views = [
+    { id: 'REORDER', title: 'Reorder Recommendations', count: reorders.length, icon: Package },
+    { id: 'SHORTBOOK', title: 'Shortbook', count: shortbookItems.length, icon: Bookmark },
+  ] as const;
+  const warehouseCount = reorders.filter(item => item.recommendedType === WAREHOUSE_CANDIDATE).length;
+  const refresh = (
+    <Button type="button" variant="secondary" size="icon" onClick={loadData} disabled={loading} aria-label="Refresh replenishment data" title="Refresh replenishment data">
+      <RefreshCw size={16} className={loading ? 'animate-spin' : undefined} aria-hidden="true" />
+    </Button>
+  );
 
   return (
     <div className="space-y-6">
-      {/* Header & Tabs */}
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-bg-surface p-5 rounded-xl border border-border">
-        <div>
-          <h1 className="text-xl font-bold text-foreground flex items-center gap-2">
-            <ShoppingBag className="w-6 h-6 text-accent-primary" />
-            Reorder & shortbook
-          </h1>
-          <p className="text-xs text-muted mt-1">
-            Plan replenishment using demand, supplier lead times, and available stock.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-3">
-          <div className="flex items-center gap-2 bg-bg-card p-1 rounded-lg border border-border">
-            <button
-              onClick={() => setActiveTab('REORDER')}
-              className={`px-3 py-1.5 text-xs font-bold rounded-md transition-colors ${
-                activeTab === 'REORDER'
-                  ? 'bg-accent-primary text-foreground-strong'
-                  : 'text-muted hover:text-foreground'
-              }`}
-            >
-              Reorder Recommendations ({reorders.length})
-            </button>
-            <button
-              onClick={() => setActiveTab('SHORTBOOK')}
-              className={`px-3 py-1.5 text-xs font-bold rounded-md transition-colors ${
-                activeTab === 'SHORTBOOK'
-                  ? 'bg-accent-primary text-foreground-strong'
-                  : 'text-muted hover:text-foreground'
-              }`}
-            >
-              Shortbook ({shortbookItems.length})
-            </button>
+      <header className="reorder-hero">
+        <div className="reorder-hero-layout">
+          <div className="grid min-w-0 justify-items-start gap-5">
+            <div className="flex min-w-0 items-start gap-3 sm:gap-4">
+              <span className="grid size-12 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary sm:size-14">
+                <Package size={28} aria-hidden="true" />
+              </span>
+              <div className="min-w-0">
+                <h1 className="text-foreground-strong">Reorder &amp; Shortbook</h1>
+                <p className="mt-2 text-sm text-muted">Plan replenishment using demand, supplier lead times, and available stock.</p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 sm:gap-3" role="group" aria-label="Replenishment views">
+              {views.map(({ id, title, count, icon: Icon }) => (
+                <Button
+                  key={id}
+                  type="button"
+                  variant={activeTab === id ? 'primary' : 'secondary'}
+                  aria-pressed={activeTab === id}
+                  onClick={() => setActiveTab(id)}
+                  className="reorder-view-button max-w-full min-h-11 gap-2 px-4 text-left text-sm sm:px-5"
+                >
+                  <Icon size={18} className="shrink-0" aria-hidden="true" />
+                  <span>{title} ({count})</span>
+                </Button>
+              ))}
+            </div>
           </div>
 
-          <button
-            onClick={loadData}
-            className="flex items-center gap-1 px-3 py-2 text-xs font-semibold rounded-lg border border-border hover:bg-bg-card text-foreground"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-          </button>
+          <img
+            className="reorder-hero-art"
+            src={`${import.meta.env.BASE_URL}images/reorder-shortbook.png`}
+            width={1536}
+            height={1024}
+            alt=""
+          />
         </div>
-      </div>
+      </header>
 
       {activeTab === 'REORDER' && (
-        <div className="bg-bg-surface rounded-xl border border-border overflow-hidden">
-          <div className="p-4 border-b border-border font-bold text-xs text-foreground flex justify-between items-center">
-            <span>Replenishment Candidates (Safety Stock & Lead Time Demand)</span>
-            <span className="text-xs font-normal text-muted">
-              {reorders.filter((r) => r.recommendedType === 'WAREHOUSE_REPLENISHMENT_CANDIDATE').length} Available in Central Warehouse
-            </span>
+        <Card aria-busy={loading}>
+          <div className="reorder-table-heading">
+            <div className="flex min-w-0 items-center gap-3">
+              <Layers size={21} className="shrink-0 text-foreground-strong" aria-hidden="true" />
+              <h2 id="reorder-table-title" className="text-base font-semibold text-foreground-strong">
+                Replenishment Candidates (Safety Stock &amp; Lead Time Demand)
+              </h2>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge variant="warning" className="gap-1.5 rounded-full px-2.5 py-1.5">
+                <MapPin size={15} className="shrink-0" aria-hidden="true" />
+                {warehouseCount} Available in Central Warehouse
+              </Badge>
+              {refresh}
+            </div>
           </div>
 
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs text-foreground">
-              <thead className="bg-bg-card border-b border-border text-[11px] font-bold text-muted uppercase tracking-wider">
+          <div className="overflow-x-auto" role="region" tabIndex={0} aria-labelledby="reorder-table-title">
+            <table className="reorder-table">
+              <thead className="bg-surface-elevated border-b border-border text-muted">
                 <tr>
-                  <th className="py-3 px-4">Medicine Name</th>
-                  <th className="py-3 px-3 text-right">Available</th>
-                  <th className="py-3 px-3 text-right">Demand / Day</th>
-                  <th className="py-3 px-3 text-right">Days Cover</th>
-                  <th className="py-3 px-3 text-right">Reorder Point</th>
-                  <th className="py-3 px-3 text-right">Deficit</th>
-                  <th className="py-3 px-3 text-right">Pack Size</th>
-                  <th className="py-3 px-3 text-right">Recommended Qty</th>
-                  <th className="py-3 px-4 text-center">Fulfillment Action</th>
+                  <th scope="col">Medicine Name</th>
+                  <th scope="col" className="text-center">Available</th>
+                  <th scope="col" className="text-center">Demand / Day</th>
+                  <th scope="col" className="text-center">Days Cover</th>
+                  <th scope="col" className="text-center">Reorder Point</th>
+                  <th scope="col" className="text-center">Deficit</th>
+                  <th scope="col" className="text-center">Pack Size</th>
+                  <th scope="col" className="text-center">Recommended Qty</th>
+                  <th scope="col" className="text-center">Fulfillment Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
                 {reorders.length === 0 ? (
                   <tr>
                     <td colSpan={9} className="py-8 text-center text-muted">
-                      No medicines currently below reorder threshold. Inventory is optimal!
+                      {loading ? 'Loading reorder recommendations…' : 'No medicines are currently below the reorder threshold.'}
                     </td>
                   </tr>
                 ) : (
                   reorders.map((r) => (
                     <tr key={r.medicineId} className="hover:bg-bg-card/40">
-                      <td className="py-3 px-4 font-semibold text-foreground">
-                        {r.medicineName}
-                        <div className="text-[10px] text-muted font-normal">{r.reason}</div>
+                      <td className="reorder-medicine">
+                        <div className="flex items-start gap-3">
+                          <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
+                            <Package size={20} aria-hidden="true" />
+                          </span>
+                          <div>
+                            <div className="font-semibold text-foreground-strong">{r.medicineName}</div>
+                            {r.reason && <div className="mt-0.5 text-xs text-muted">{r.reason}</div>}
+                          </div>
+                        </div>
                       </td>
-                      <td className="py-3 px-3 text-right font-mono font-bold">{r.availableStock}</td>
-                      <td className="py-3 px-3 text-right font-mono text-muted">{r.avgDailyDemand.toFixed(1)}</td>
-                      <td className="py-3 px-3 text-right font-mono">
-                        <span className={r.daysOfCover < 7 ? 'text-danger font-bold' : 'text-foreground'}>
-                          {r.daysOfCover}d
-                        </span>
+                      <td className="text-center font-semibold">{r.availableStock}</td>
+                      <td className="text-center">{Number(r.avgDailyDemand ?? 0).toFixed(1)}</td>
+                      <td className="text-center">
+                        <Badge variant={r.daysOfCover < 7 ? 'danger' : 'neutral'}>{r.daysOfCover}d</Badge>
                       </td>
-                      <td className="py-3 px-3 text-right font-mono text-muted">{r.reorderPoint}</td>
-                      <td className="py-3 px-3 text-right font-mono text-warning font-bold">{r.calculatedDeficit}</td>
-                      <td className="py-3 px-3 text-right font-mono text-muted">{r.packSize}</td>
-                      <td className="py-3 px-3 text-right font-mono font-bold text-accent-primary text-sm">
+                      <td className="text-center">{r.reorderPoint}</td>
+                      <td className="text-center"><Badge variant="warning">{r.calculatedDeficit}</Badge></td>
+                      <td className="text-center">{r.packSize}</td>
+                      <td className="text-center text-base font-bold text-primary">
                         {r.recommendedQuantity}
                       </td>
-                      <td className="py-3 px-4 text-center">
-                        {r.recommendedType === 'WAREHOUSE_REPLENISHMENT_CANDIDATE' ? (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold bg-info/10 text-info border border-info/30">
-                            <Warehouse className="w-3 h-3" />
-                            Warehouse Candidate ({r.warehouseAvailableUnits} avail)
-                          </span>
+                      <td className="text-center">
+                        {r.recommendedType === WAREHOUSE_CANDIDATE ? (
+                          <Badge variant="warning" className="gap-1.5 whitespace-nowrap px-2.5 py-1.5">
+                            <Warehouse size={15} aria-hidden="true" />
+                            Warehouse Candidate{r.warehouseAvailableUnits != null && ` (${r.warehouseAvailableUnits} avail)`}
+                          </Badge>
                         ) : (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold bg-success/10 text-success border border-success/30">
-                            <Truck className="w-3 h-3" />
-                            Supplier PO (MOQ {r.minimumOrderQuantity})
-                          </span>
+                          <Badge variant="primary" className="gap-1.5 whitespace-nowrap px-2.5 py-1.5">
+                            <Truck size={15} aria-hidden="true" />
+                            Supplier PO{r.minimumOrderQuantity != null && ` (MOQ ${r.minimumOrderQuantity})`}
+                          </Badge>
                         )}
                       </td>
                     </tr>
@@ -153,44 +211,57 @@ export const ReorderShortbookPage: React.FC = () => {
               </tbody>
             </table>
           </div>
-        </div>
+        </Card>
       )}
 
       {activeTab === 'SHORTBOOK' && (
-        <div className="bg-bg-surface rounded-xl border border-border overflow-hidden">
-          <div className="p-4 border-b border-border font-bold text-xs text-foreground">
-            Consolidated Shortages & Out-of-Stock Demand Aggregations
+        <Card aria-busy={loading}>
+          <div className="reorder-table-heading">
+            <div className="flex min-w-0 items-center gap-3">
+              <Bookmark size={21} className="shrink-0 text-foreground-strong" aria-hidden="true" />
+              <h2 id="shortbook-table-title" className="text-base font-semibold text-foreground-strong">
+                Consolidated Shortages &amp; Out-of-Stock Demand
+              </h2>
+            </div>
+            {refresh}
           </div>
 
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs text-foreground">
-              <thead className="bg-bg-card border-b border-border text-[11px] font-bold text-muted uppercase tracking-wider">
+          <div className="overflow-x-auto" role="region" tabIndex={0} aria-labelledby="shortbook-table-title">
+            <table className="reorder-table">
+              <thead className="bg-surface-elevated border-b border-border text-muted">
                 <tr>
-                  <th className="py-3 px-4">Medicine & Generic</th>
-                  <th className="py-3 px-3 text-right">Total Qty Needed</th>
-                  <th className="py-3 px-3 text-center">Requests Count</th>
-                  <th className="py-3 px-3 text-center">Customer Requests</th>
-                  <th className="py-3 px-3 text-center">Rx Shortages</th>
-                  <th className="py-3 px-3">Sources</th>
-                  <th className="py-3 px-3">Preferred Supplier</th>
-                  <th className="py-3 px-4">First / Last Requested</th>
+                  <th scope="col">Medicine &amp; Generic</th>
+                  <th scope="col" className="text-center">Total Qty Needed</th>
+                  <th scope="col" className="text-center">Requests Count</th>
+                  <th scope="col" className="text-center">Customer Requests</th>
+                  <th scope="col" className="text-center">Rx Shortages</th>
+                  <th scope="col">Sources</th>
+                  <th scope="col">Preferred Supplier</th>
+                  <th scope="col">First / Last Requested</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
                 {shortbookItems.length === 0 ? (
                   <tr>
                     <td colSpan={8} className="py-8 text-center text-muted">
-                      No active shortage entries in shortbook.
+                      {loading ? 'Loading shortbook entries…' : 'No active shortage entries in shortbook.'}
                     </td>
                   </tr>
                 ) : (
                   shortbookItems.map((sb) => (
                     <tr key={sb.medicineId} className="hover:bg-bg-card/40">
-                      <td className="py-3 px-4">
-                        <div className="font-semibold text-foreground">{sb.medicineName}</div>
-                        <div className="text-[10px] text-muted">{sb.genericName || '—'}</div>
+                      <td className="reorder-medicine">
+                        <div className="flex items-start gap-3">
+                          <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
+                            <Package size={20} aria-hidden="true" />
+                          </span>
+                          <div>
+                            <div className="font-semibold text-foreground-strong">{sb.medicineName}</div>
+                            <div className="mt-0.5 text-xs text-muted">{sb.genericName || '—'}</div>
+                          </div>
+                        </div>
                       </td>
-                      <td className="py-3 px-3 text-right font-mono font-bold text-accent-primary text-sm">
+                      <td className="text-center text-base font-bold text-primary">
                         {sb.totalQuantityNeeded}
                       </td>
                       <td className="py-3 px-3 text-center">
@@ -216,7 +287,7 @@ export const ReorderShortbookPage: React.FC = () => {
                       </td>
                       <td className="py-3 px-3">
                         <div className="flex flex-wrap gap-1">
-                          {sb.sources.map((s: string) => (
+                          {(sb.sources ?? []).map(s => (
                             <span key={s} className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-bg-card text-muted">
                               {s}
                             </span>
@@ -225,8 +296,8 @@ export const ReorderShortbookPage: React.FC = () => {
                       </td>
                       <td className="py-3 px-3 text-muted">{sb.preferredSupplierName || '—'}</td>
                       <td className="py-3 px-4 text-[10px] text-muted">
-                        <div>First: {new Date(sb.firstRequestedAt).toLocaleDateString()}</div>
-                        <div>Last: {new Date(sb.lastRequestedAt).toLocaleDateString()}</div>
+                        <div>First: {sb.firstRequestedAt ? new Date(sb.firstRequestedAt).toLocaleDateString() : '—'}</div>
+                        <div>Last: {sb.lastRequestedAt ? new Date(sb.lastRequestedAt).toLocaleDateString() : '—'}</div>
                       </td>
                     </tr>
                   ))
@@ -234,7 +305,7 @@ export const ReorderShortbookPage: React.FC = () => {
               </tbody>
             </table>
           </div>
-        </div>
+        </Card>
       )}
     </div>
   );

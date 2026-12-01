@@ -31,7 +31,6 @@ export const NAV_SIDEBAR_ICONS: Record<string, string> = {
     expiry_alerts: '⏳',
     settings: '⚙️',
     tele_consultation: '📹',
-    doorstep_delivery: '🛵',
 } as const;
 
 export const LOGIN_COPY = {

@@ -44,7 +44,7 @@ export function sortNavItemsByFKey<T extends Pick<NavItem, 'key' | 'label'>>(ite
 
 /**
  * F1–F12: primary routes in **numeric key order** (array order matches F1→F12).
- * GST, Tele, Delivery: sidebar-only (after quick keys).
+ * GST and Tele are sidebar-only (after quick keys).
  */
 export const NAV_ITEMS: NavItem[] = [
     { id: 'dashboard', label: 'Dashboard', abbr: 'Home', key: 'F1', path: '/dashboard', section: 'operations' },
@@ -61,7 +61,5 @@ export const NAV_ITEMS: NavItem[] = [
     { id: 'sales_analytics', label: 'Analytics', abbr: 'BI', key: 'F12', path: '/analytics', section: 'finance' },
 
     { id: 'gst_compliance', label: 'GST', abbr: 'GST', path: '/gst', section: 'compliance' },
-    { id: 'orders_hub', label: 'Orders (OMS)', abbr: 'OMS', path: '/orders', section: 'operations' },
     { id: 'tele_consultation', label: 'Tele', abbr: 'Dr', path: '/tele', badge: FEATURE_BADGES.beta, section: 'beta' },
-    { id: 'doorstep_delivery', label: 'Delivery', abbr: 'Drop', path: '/delivery', badge: FEATURE_BADGES.beta, section: 'beta' },
 ];

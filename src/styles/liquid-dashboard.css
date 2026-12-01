@@ -70,18 +70,10 @@
   flex-shrink: 0;
   stroke-width: 1.8;
 }
-.clinic-liquid-shell > aside nav a:hover { background: var(--liquid-hover); color: var(--liquid-text); }
-.clinic-liquid-shell > aside nav a[aria-current='page'] {
-  background: var(--liquid-selected);
-  color: var(--liquid-accent);
-  font-weight: 650;
-  box-shadow: inset 3px 0 var(--liquid-accent);
-}
 .clinic-liquid-shell > aside nav a kbd {
   font-size: 9px;
   border: 0;
   background: transparent;
-  opacity: 0.65;
 }
 .clinic-liquid-shell > div > header {
   height: 64px;

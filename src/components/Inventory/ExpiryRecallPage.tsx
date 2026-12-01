@@ -1,21 +1,92 @@
 import React, { useState, useEffect } from 'react';
-import { 
-  ShieldAlert, 
-  Plus, 
-  CheckCircle2, 
+import {
+  ChartNoAxesColumnIncreasing,
+  CheckCircle2,
+  ChevronRight,
+  Package,
+  Pause,
+  Play,
+  Plus,
   RefreshCw,
+  TriangleAlert,
 } from 'lucide-react';
 import api from '../../lib/api';
+import { formatInr } from '../../lib/formatInr';
+import { Button } from '../ui/Button';
+import { Card } from '../ui/Card';
 import toast from 'react-hot-toast';
+import '../../styles/expiry-recall.css';
+
+const EXPIRY_WINDOWS = [
+  { id: 'expired', label: 'Expired', firstDay: -Infinity, lastDay: 0 },
+  { id: '0-30', label: '0–30D', firstDay: 1, lastDay: 30 },
+  { id: '31-60', label: '31–60D', firstDay: 31, lastDay: 60 },
+  { id: '61-90', label: '61–90D', firstDay: 61, lastDay: 90 },
+  { id: '91-180', label: '91–180D', firstDay: 91, lastDay: 180 },
+  { id: '181-365', label: '181–365D', firstDay: 181, lastDay: 365 },
+] as const;
+
+const EXPIRY_VIEWS = [
+  { id: 'EXPIRY', label: 'Expiry Intelligence', icon: ChartNoAxesColumnIncreasing, color: 'text-primary' },
+  { id: 'RECALL', label: 'Product Recalls', icon: TriangleAlert, color: 'text-warning' },
+] as const;
+
+const EXPIRY_ARTWORK = ['expiry-stock.png', 'recall-inspection.png'];
+
+type ExpiryItem = {
+  batchId: string;
+  batchNumber: string;
+  medicineName: string;
+  expiryDate: string;
+  daysUntilExpiry: number;
+  quantityRemaining: number;
+  avgDailyDemand?: number;
+  riskQuantityUnits: number;
+  totalCostExposurePaise: number;
+  recommendedAction: string;
+};
+
+type ExpiryTotals = { totalUnits: number; totalCostExposurePaise: number };
+type ExpiryRiskData = {
+  items?: ExpiryItem[];
+  buckets?: (ExpiryTotals & { bucket: string })[];
+};
+
+function ExpiryIllustrations() {
+  const [paused, setPaused] = useState(false);
+  const action = paused ? 'Resume illustrations' : 'Pause illustrations';
+  const Icon = paused ? Play : Pause;
+
+  return (
+    <div className="expiry-recall-art" data-paused={paused}>
+      <div className="expiry-recall-art-frame" aria-hidden="true">
+        {EXPIRY_ARTWORK.map(file => (
+          <img key={file} src={`${import.meta.env.BASE_URL}images/${file}`} width={1536} height={1024} alt="" />
+        ))}
+      </div>
+      <button
+        type="button"
+        className="expiry-recall-art-control"
+        aria-label={action}
+        title={action}
+        onClick={() => setPaused(value => !value)}
+      >
+        <Icon size={14} aria-hidden="true" />
+      </button>
+    </div>
+  );
+}
 
 export const ExpiryRecallPage: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'EXPIRY' | 'RECALL'>('EXPIRY');
-  const [loading, setLoading] = useState(false);
 
   // Expiry state
-  const [expiryData, setExpiryData] = useState<any>(null);
+  const [expiryData, setExpiryData] = useState<ExpiryRiskData | null>(null);
+  const [expiryWindow, setExpiryWindow] = useState<(typeof EXPIRY_WINDOWS)[number]>(EXPIRY_WINDOWS[0]);
+  const [expiryLoading, setExpiryLoading] = useState(true);
 
   // Recall state
+  const [recallsLoading, setRecallsLoading] = useState(false);
   const [recalls, setRecalls] = useState<any[]>([]);
   const [selectedRecall, setSelectedRecall] = useState<any>(null);
   const [salesTrace, setSalesTrace] = useState<any>(null);
@@ -32,30 +103,30 @@ export const ExpiryRecallPage: React.FC = () => {
   const [severity, setSeverity] = useState('CLASS_I');
 
   const loadExpiryData = async () => {
+    setExpiryLoading(true);
     try {
-      setLoading(true);
-      const res = await api.get('/inventory/expiry-risk?days=180');
-      setExpiryData(res.data?.data);
-    } catch (err) {
+      const res = await api.get<{ data?: ExpiryRiskData }>('/inventory/expiry-risk', { params: { days: 365 } });
+      setExpiryData(res.data?.data ?? null);
+    } catch {
       toast.error('Failed to load expiry intelligence');
     } finally {
-      setLoading(false);
+      setExpiryLoading(false);
     }
   };
 
   const loadRecalls = async () => {
+    setRecallsLoading(true);
     try {
-      setLoading(true);
       const [recRes, medRes] = await Promise.all([
         api.get('/inventory/recalls'),
         api.get('/inventory/medicines'),
       ]);
       setRecalls(recRes.data?.data || []);
       setMedicines(medRes.data?.data || []);
-    } catch (err) {
+    } catch {
       toast.error('Failed to load recalls');
     } finally {
-      setLoading(false);
+      setRecallsLoading(false);
     }
   };
 
@@ -110,72 +181,108 @@ export const ExpiryRecallPage: React.FC = () => {
     }
   };
 
+  const expiredWindow = expiryWindow.id === 'expired';
+  const expiryItems = (expiryData?.items ?? []).filter(
+    item => item.daysUntilExpiry >= expiryWindow.firstDay && item.daysUntilExpiry <= expiryWindow.lastDay,
+  );
+  const expiryTotals = expiryData?.buckets?.find(
+    item => item.bucket.toLowerCase().match(/expired|\d+/g)?.join('-') === expiryWindow.id,
+  ) ?? expiryItems.reduce<ExpiryTotals>(
+    (totals, item) => ({
+      totalUnits: totals.totalUnits + Number(item.quantityRemaining || 0),
+      totalCostExposurePaise: totals.totalCostExposurePaise + Number(item.totalCostExposurePaise || 0),
+    }),
+    { totalUnits: 0, totalCostExposurePaise: 0 },
+  );
+  const refreshing = activeTab === 'EXPIRY' ? expiryLoading : recallsLoading;
+  const refreshLabel = activeTab === 'EXPIRY' ? 'Refresh expiry data' : 'Refresh product recalls';
+  const refreshButton = (
+    <Button
+      type="button"
+      variant="secondary"
+      size="icon"
+      aria-label={refreshLabel}
+      title={refreshLabel}
+      disabled={refreshing}
+      onClick={activeTab === 'EXPIRY' ? loadExpiryData : loadRecalls}
+    >
+      <RefreshCw size={15} className={refreshing ? 'animate-spin' : undefined} aria-hidden="true" />
+    </Button>
+  );
+
   return (
     <div className="space-y-6">
-      {/* Header & Tabs */}
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-bg-surface p-5 rounded-xl border border-border">
-        <div>
-          <h1 className="text-xl font-bold text-foreground flex items-center gap-2">
-            <ShieldAlert className="w-6 h-6 text-accent-primary" />
-            Expiry & recalls
-          </h1>
-          <p className="text-xs text-muted mt-1">
-            Review expiry risks, manage recalls, and trace affected stock.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-3">
-          <div className="flex items-center gap-2 bg-bg-card p-1 rounded-lg border border-border">
-            <button
-              onClick={() => setActiveTab('EXPIRY')}
-              className={`px-3 py-1.5 text-xs font-bold rounded-md transition-colors ${
-                activeTab === 'EXPIRY'
-                  ? 'bg-accent-primary text-foreground-strong'
-                  : 'text-muted hover:text-foreground'
-              }`}
-            >
-              Expiry Intelligence
-            </button>
-            <button
-              onClick={() => setActiveTab('RECALL')}
-              className={`px-3 py-1.5 text-xs font-bold rounded-md transition-colors ${
-                activeTab === 'RECALL'
-                  ? 'bg-accent-primary text-foreground-strong'
-                  : 'text-muted hover:text-foreground'
-              }`}
-            >
-              Product Recalls
-            </button>
+      <header className="expiry-recall-hero">
+        <div className="expiry-recall-hero-layout">
+          <div className="expiry-recall-heading flex items-start gap-3 min-w-0">
+            <span className="grid size-12 shrink-0 place-items-center rounded-xl bg-amber-400 text-slate-950">
+              <Package size={26} aria-hidden="true" />
+            </span>
+            <div className="min-w-0">
+              <h1 className="text-foreground-strong">Expiry &amp; Recalls</h1>
+              <p className="mt-1 text-sm text-muted">Review expiry risks, manage recalls, and trace affected stock.</p>
+            </div>
           </div>
 
-          <button
-            onClick={activeTab === 'EXPIRY' ? loadExpiryData : loadRecalls}
-            className="flex items-center gap-1 px-3 py-2 text-xs font-semibold rounded-lg border border-border hover:bg-bg-card text-foreground"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-          </button>
+          <Card className="expiry-recall-summary min-w-0 p-4 sm:p-5">
+            <div className="expiry-recall-metric min-w-0" aria-live="polite" aria-busy={expiryLoading}>
+              <p className="text-sm font-semibold text-muted">{expiredWindow ? 'Expired Units' : 'Expiring Units'}</p>
+              <p className="mt-1 text-2xl sm:text-3xl leading-tight font-bold tabular-nums text-foreground-strong">
+                {expiryData ? `${Number(expiryTotals.totalUnits ?? 0).toLocaleString('en-IN')} Units` : '—'}
+              </p>
+              {expiryData && <p className="mt-1 text-lg font-bold text-danger">{formatInr((expiryTotals.totalCostExposurePaise ?? 0) / 100)}</p>}
+            </div>
+
+            <div className="expiry-recall-actions grid min-w-0 content-center gap-3">
+              <div className="expiry-recall-windows rounded-xl border border-border p-1" role="group" aria-label="Expiry window">
+                {EXPIRY_WINDOWS.map(window => (
+                  <button
+                    key={window.id}
+                    type="button"
+                    aria-pressed={window.id === expiryWindow.id}
+                    onClick={() => {
+                      setExpiryWindow(window);
+                      setActiveTab('EXPIRY');
+                    }}
+                    className="expiry-recall-window"
+                  >
+                    {window.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="grid grid-cols-2 gap-2" role="group" aria-label="Expiry and recall views">
+                {EXPIRY_VIEWS.map(({ id, label, icon: Icon, color }) => (
+                  <Button
+                    key={id}
+                    type="button"
+                    variant={activeTab === id ? 'primary' : 'secondary'}
+                    aria-pressed={activeTab === id}
+                    onClick={() => setActiveTab(id)}
+                    className="expiry-recall-view min-w-0 justify-between gap-1.5 px-2 py-2 sm:px-3"
+                  >
+                    <Icon size={18} className={`shrink-0 ${color}`} aria-hidden="true" />
+                    <span className="min-w-0 flex-1 text-left leading-tight">{label}</span>
+                    <ChevronRight size={14} className="shrink-0" aria-hidden="true" />
+                  </Button>
+                ))}
+              </div>
+            </div>
+          </Card>
+
+          <ExpiryIllustrations />
         </div>
-      </div>
+      </header>
 
       {activeTab === 'EXPIRY' && (
         <div className="space-y-6">
-          {/* Expiry Buckets Summary */}
-          <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
-            {(expiryData?.buckets || []).map((b: any) => (
-              <div key={b.bucket} className="bg-bg-surface p-3.5 rounded-xl border border-border">
-                <p className="text-[10px] font-bold text-muted uppercase tracking-wider">{b.bucket}</p>
-                <p className="text-base font-bold text-foreground mt-1">{b.totalUnits} Units</p>
-                <p className="text-[10px] text-danger font-semibold mt-0.5">
-                  ₹{((b.totalCostExposurePaise || 0) / 100).toLocaleString('en-IN', { maximumFractionDigits: 0 })}
-                </p>
-              </div>
-            ))}
-          </div>
-
           {/* Expiry Risk Items Table */}
           <div className="bg-bg-surface rounded-xl border border-border overflow-hidden">
-            <div className="p-4 border-b border-border font-bold text-xs text-foreground">
-              Batches Approaching Expiry & Action Recommendations
+            <div className="flex items-center justify-between gap-3 p-4 border-b border-border">
+              <h2 className="text-sm font-semibold text-foreground">
+                {expiredWindow ? 'Expired batches' : `Batches expiring in ${expiryWindow.label.slice(0, -1)} days`}
+              </h2>
+              {refreshButton}
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs text-foreground">
@@ -192,14 +299,16 @@ export const ExpiryRecallPage: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
-                  {(!expiryData?.items || expiryData.items.length === 0) ? (
+                  {expiryItems.length === 0 ? (
                     <tr>
                       <td colSpan={8} className="py-8 text-center text-muted">
-                        No batches expiring within the threshold.
+                        {expiryData
+                          ? (expiredWindow ? 'No expired batches found.' : 'No batches expiring in this window.')
+                          : (expiryLoading ? 'Loading expiry batches…' : 'Couldn’t load expiry data.')}
                       </td>
                     </tr>
                   ) : (
-                    expiryData.items.map((it: any) => (
+                    expiryItems.map(it => (
                       <tr key={it.batchId} className="hover:bg-bg-card/40">
                         <td className="py-3 px-4">
                           <div className="font-semibold text-foreground">{it.medicineName}</div>
@@ -242,21 +351,23 @@ export const ExpiryRecallPage: React.FC = () => {
 
       {activeTab === 'RECALL' && (
         <div className="space-y-6">
-          <div className="flex justify-between items-center">
+          <div className="flex flex-wrap justify-between items-center gap-2">
             <h2 className="text-sm font-bold text-foreground">Registered Product Recalls</h2>
-            <button
-              onClick={() => setShowCreateRecallModal(true)}
-              className="flex items-center gap-1.5 px-3 py-1.5 bg-danger text-foreground-strong text-xs font-bold rounded-lg hover:bg-danger shadow-sm"
-            >
-              <Plus className="w-4 h-4" />
-              Register New Recall
-            </button>
+            <div className="flex items-center gap-2">
+              {refreshButton}
+              <Button type="button" variant="danger" onClick={() => setShowCreateRecallModal(true)}>
+                <Plus size={16} aria-hidden="true" />
+                Register New Recall
+              </Button>
+            </div>
           </div>
 
           {/* Recalls Grid */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {recalls.length === 0 ? (
-              <p className="col-span-2 py-8 text-center text-muted text-xs">No recalls registered.</p>
+              <p className="col-span-full py-8 text-center text-muted text-xs">
+                {recallsLoading ? 'Loading product recalls…' : 'No recalls registered.'}
+              </p>
             ) : (
               recalls.map((r) => (
                 <div key={r.id} className="p-4 bg-bg-surface rounded-xl border border-border space-y-3">

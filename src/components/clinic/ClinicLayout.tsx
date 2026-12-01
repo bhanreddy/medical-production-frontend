@@ -31,9 +31,7 @@ import {
   RefreshCw,
   BookOpen,
   Sparkles,
-  Ticket,
   Award,
-  Truck,
   Grid2X2,
   X,
 } from "lucide-react";
@@ -192,19 +190,10 @@ export const ClinicLayout = () => {
 
   const COMMERCIAL_NAV: NavItem[] = [
     { name: "Price Books", path: "/price-books", icon: BookOpen },
-    { name: "Promotions", path: "/promotions", icon: Sparkles },
-    { name: "Coupons", path: "/coupons", icon: Ticket },
     { name: "Loyalty & Tiers", path: "/loyalty", icon: Award },
-    { name: "Supplier Schemes", path: "/supplier-schemes", icon: Truck },
   ];
 
   const OPERATIONS_NAV: NavItem[] = [
-    { name: "Orders", path: "/orders", icon: ClipboardList },
-    { name: "Delivery", path: "/delivery", icon: Truck },
-    { name: "Procurement", path: "/procurement", icon: ShoppingCart },
-    { name: "Transfers", path: "/transfers", icon: Truck },
-    { name: "Warehouse", path: "/warehouse", icon: Building2 },
-    { name: "Stocktake", path: "/inventory/stocktake", icon: ClipboardList },
     {
       name: "Expiry & recalls",
       path: "/inventory/expiry-recall",
@@ -229,6 +218,7 @@ export const ClinicLayout = () => {
     .sort((a, b) => b.path.length - a.path.length)[0];
   const pageLabel = location.pathname === '/billing/new' ? 'New invoice'
     : location.pathname === '/purchases/new' ? 'New purchase'
+    : location.pathname === '/inventory/reorder' ? 'Reorder & Shortbook'
     : location.pathname.startsWith('/patients/') ? 'Medication history'
     : activeNav?.name || 'Workspace';
 
@@ -337,22 +327,56 @@ export const ClinicLayout = () => {
             </span>
           </button>
           <ThemeToggle />
-          <button
-            type="button"
-            ref={alertsTriggerRef}
-            className="workspace-icon-button relative"
-            title="Inventory alerts"
-            onClick={() => setAlertsOpen(!alertsOpen)}
-            aria-expanded={alertsOpen}
-            aria-label={alertsOpen ? "Close alerts" : "Open alerts"}
-          >
-            <Bell className="w-5 h-5" aria-hidden />
-            {alertTotal > 0 && (
-              <span className="absolute -top-0.5 -right-0.5 min-w-[1.125rem] h-[1.125rem] px-0.5 rounded-full bg-danger text-[9px] font-black text-on-danger flex items-center justify-center border-2 border-bg-surface shadow-sm tabular-nums leading-none">
-                {alertTotal > 99 ? "99+" : alertTotal}
+          <Dialog.Root open={alertsOpen} onOpenChange={setAlertsOpen} modal={false}>
+            <Dialog.Trigger
+              ref={alertsTriggerRef}
+              className="workspace-icon-button notification-trigger"
+              title={alertsOpen ? "Close notifications" : "Notifications"}
+              aria-label={alertsOpen ? "Close notifications" : "Open notifications"}
+            >
+              <span className="notification-trigger-icon" aria-hidden="true">
+                {alertsOpen ? <X size={20} /> : <Bell size={20} />}
+                {!alertsOpen && alertTotal > 0 && (
+                  <span className="absolute -top-1.5 -right-2 min-w-[1.125rem] h-[1.125rem] px-0.5 rounded-full bg-danger text-[9px] font-black text-on-danger flex items-center justify-center border-2 border-bg-surface shadow-sm tabular-nums leading-none">
+                    {alertTotal > 99 ? "99+" : alertTotal}
+                  </span>
+                )}
               </span>
-            )}
-          </button>
+            </Dialog.Trigger>
+            <Dialog.Content
+              className="notification-panel"
+              aria-describedby={undefined}
+              onOpenAutoFocus={event => {
+                event.preventDefault();
+                alertsTriggerRef.current?.focus();
+              }}
+            >
+              <div className="notification-heading">
+                <span className="notification-heading-icon"><Bell size={18} aria-hidden="true" /></span>
+                <Dialog.Title>Notifications</Dialog.Title>
+              </div>
+              <div className="notification-list" aria-busy={alertsLoading}>
+                {alertsLoading && !alertSummary ? (
+                  <div role="status" aria-label="Loading notifications">{[1, 2, 3].map(i => <div key={i} className="notification-skeleton" />)}</div>
+                ) : alertsError ? (
+                  <div className="notification-error" role="alert"><p>Notifications couldn’t load.</p><button onClick={() => void refetchAlerts()}>Try again</button></div>
+                ) : (
+                  [
+                    { title: 'Low stock', count: lowStockN, message: `${lowStockN} ${lowStockN === 1 ? 'medicine needs' : 'medicines need'} restocking`, clear: 'Stock levels are healthy', icon: AlertTriangle, tone: 'rose', path: '/inventory?focus=low_stock' },
+                    { title: 'Expiring soon', count: expiringN, message: `${expiringN} ${expiringN === 1 ? 'batch needs' : 'batches need'} a review`, clear: 'No batches nearing expiry', icon: CalendarClock, tone: 'amber', path: '/inventory?focus=expiring' },
+                    { title: 'Reorder queue', count: shortbookN, message: `${shortbookN} ${shortbookN === 1 ? 'item is' : 'items are'} ready to reorder`, clear: 'Your reorder queue is clear', icon: ClipboardList, tone: 'blue', path: '/shortbook' },
+                  ].map(item => (
+                    <button key={item.title} type="button" className="notification-item" onClick={() => { navigate(item.path); setAlertsOpen(false); }}>
+                      <span className={`notification-icon notification-icon-${item.tone}`}><item.icon size={18} aria-hidden="true" /></span>
+                      <span className="notification-copy"><strong>{item.title}</strong><span>{item.count > 0 ? item.message : item.clear}</span></span>
+                      {item.count > 0 && <span className="notification-count" aria-label={`${item.count} items`}>{item.count > 99 ? '99+' : item.count}</span>}
+                      <ChevronRight size={14} className="notification-chevron" aria-hidden="true" />
+                    </button>
+                  ))
+                )}
+              </div>
+            </Dialog.Content>
+          </Dialog.Root>
           <div className="w-px h-6 bg-border mx-1 sm:mx-2 shrink-0" />
           {user && (
             <WorkspaceProfileCard
@@ -389,39 +413,6 @@ export const ClinicLayout = () => {
         <ConnectionStatus />
         <main id="workspace-content" tabIndex={-1} className="premium-content flex-1 min-w-0 overflow-y-auto overflow-x-hidden relative bg-background">
           <WorkspaceRoute label={pageLabel} />
-
-          <Dialog.Root open={alertsOpen} onOpenChange={setAlertsOpen}>
-            <Dialog.Portal>
-              <Dialog.Overlay className="notification-overlay" />
-              <Dialog.Content className="notification-panel" aria-describedby={undefined} onCloseAutoFocus={event => { event.preventDefault(); alertsTriggerRef.current?.focus(); }}>
-                <div className="notification-heading">
-                  <span className="notification-heading-icon"><Bell size={18} aria-hidden="true" /></span>
-                  <Dialog.Title>Notifications</Dialog.Title>
-                  <Dialog.Close className="notification-close" aria-label="Close alerts"><X size={18} /></Dialog.Close>
-                </div>
-                <div className="notification-list" aria-busy={alertsLoading}>
-                  {alertsLoading && !alertSummary ? (
-                    <div role="status" aria-label="Loading notifications">{[1, 2, 3].map(i => <div key={i} className="notification-skeleton" />)}</div>
-                  ) : alertsError ? (
-                    <div className="notification-error" role="alert"><p>Notifications couldn’t load.</p><button onClick={() => void refetchAlerts()}>Try again</button></div>
-                  ) : (
-                    [
-                      { title: 'Low stock', count: lowStockN, message: `${lowStockN} ${lowStockN === 1 ? 'medicine needs' : 'medicines need'} restocking`, clear: 'Stock levels are healthy', icon: AlertTriangle, tone: 'rose', path: '/inventory?focus=low_stock' },
-                      { title: 'Expiring soon', count: expiringN, message: `${expiringN} ${expiringN === 1 ? 'batch needs' : 'batches need'} a review`, clear: 'No batches nearing expiry', icon: CalendarClock, tone: 'amber', path: '/inventory?focus=expiring' },
-                      { title: 'Reorder queue', count: shortbookN, message: `${shortbookN} ${shortbookN === 1 ? 'item is' : 'items are'} ready to reorder`, clear: 'Your reorder queue is clear', icon: ClipboardList, tone: 'blue', path: '/shortbook' },
-                    ].map(item => (
-                      <button key={item.title} type="button" className="notification-item" onClick={() => { navigate(item.path); setAlertsOpen(false); }}>
-                        <span className={`notification-icon notification-icon-${item.tone}`}><item.icon size={18} aria-hidden="true" /></span>
-                        <span className="notification-copy"><strong>{item.title}</strong><span>{item.count > 0 ? item.message : item.clear}</span></span>
-                        {item.count > 0 && <span className="notification-count" aria-label={`${item.count} items`}>{item.count > 99 ? '99+' : item.count}</span>}
-                        <ChevronRight size={14} className="notification-chevron" aria-hidden="true" />
-                      </button>
-                    ))
-                  )}
-                </div>
-              </Dialog.Content>
-            </Dialog.Portal>
-          </Dialog.Root>
         </main>
       </div>
     </div>

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type HTMLAttributes } from 'react';
+import { useState, type HTMLAttributes } from 'react';
 import { Link } from 'react-router-dom';
 import { format, formatDistanceToNow } from 'date-fns';
 import {
@@ -26,44 +26,11 @@ import {
   XAxis,
 } from 'recharts';
 import { useClinicDashboardData, useClinicRevenueHistory, type DailyRevenue } from '../../hooks/useClinicDashboardData';
+import { useScrollReveal } from '../../hooks/useScrollReveal';
 
 function DashboardCard({ children, className = '', ...props }: HTMLAttributes<HTMLDivElement>) {
   return <div {...props} className={`dashboard-card ${className}`}><div className="liquid-content">{children}</div></div>;
 }
-
-/** Observe the actual scrolling workspace; reveal each section once. */
-function useDashboardReveal() {
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const element = ref.current;
-    if (!element || !('IntersectionObserver' in window)) return;
-    const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
-    let observer: IntersectionObserver | undefined;
-    const sections = Array.from(element.querySelectorAll<HTMLElement>('[data-reveal]'));
-    const observe = () => {
-      observer?.disconnect();
-      sections.forEach(section => section.classList.remove('reveal-pending'));
-      if (motion.matches) return;
-      observer = new IntersectionObserver(entries => {
-        entries.forEach(entry => {
-          if (entry.isIntersecting) {
-            entry.target.classList.remove('reveal-pending');
-            observer?.unobserve(entry.target);
-          }
-        });
-      }, { root: element.closest('main'), threshold: 0.08 });
-      sections.forEach(section => {
-        section.classList.add('reveal-pending');
-        observer?.observe(section);
-      });
-    };
-    observe();
-    motion.addEventListener('change', observe);
-    return () => { observer?.disconnect(); motion.removeEventListener('change', observe); };
-  }, []);
-  return ref;
-}
-
 
 export interface DashboardData {
   today_revenue?: number | string;
@@ -115,7 +82,7 @@ export function ClinicDashboardView({
     onRetry: () => void;
   };
 }) {
-  const revealRef = useDashboardReveal();
+  const revealRef = useScrollReveal();
   const [chartStyle, setChartStyle] = useState<'area' | 'line'>('area');
   const unavailable = error && !data;
   const revenue = revenueHistory ? revenueHistory.data?.revenue : data?.today_revenue;
