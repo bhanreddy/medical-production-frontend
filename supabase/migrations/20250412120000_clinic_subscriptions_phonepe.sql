@@ -21,5 +21,5 @@ end $$;
 
 alter table public.clinic_subscriptions add constraint clinic_subscriptions_status_check
   check (status in (
-    'created', 'authenticated', 'active', 'paused', 'cancelled', 'expired', 'trial', 'pending'
+    'created', 'authenticated', 'active', 'paused', 'cancelled', 'expired', 'trial', 'pending', 'halted'
   ));
