@@ -1,7 +1,7 @@
-import { Interaction, transition } from './Interaction';
+import { Interaction } from './Interaction';
 import { useGlassPreferences } from '@/components/glass/LiquidGlass';
 import React, { useState, useEffect } from 'react';
-import { View, ScrollView, Image, Pressable, Modal, Keyboard, Platform } from 'react-native';
+import { View, Pressable, Modal, Keyboard, Platform } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Redirect, Stack, usePathname, useGlobalSearchParams, router } from 'expo-router';
 import { useQuery } from '@tanstack/react-query';
@@ -23,19 +23,14 @@ import {
   Settings,
   Upload,
   Grid2X2,
-  PanelLeftClose,
-  PanelLeftOpen,
   Store,
-  LogOut,
   Bell,
   RefreshCw,
   Search,
   ChevronRight,
-  X,
   Activity,
   IdCard,
   UserRound,
-  type LucideIcon,
 } from 'lucide-react-native';
 import NetInfo from '@react-native-community/netinfo';
 import { useAuthStore } from '@/stores/authStore';
@@ -44,15 +39,23 @@ import { store } from '@/utils/storage';
 import { queryClient } from '@/api/queryClient';
 import { InventoryAlertService } from '@/services/inventoryAlertService';
 import { FestivalPosterGate } from '@/components/ui/FestivalPosterGate';
-import { useView, logout, clinicView } from './session';
-import { useSpace, Col, T, Act, Line, Dialog, ThemeSwitch, Field, Reveal, grow, Problem } from './ui';
+import { useView, clinicView } from './session';
+import { useSpace, Col, T, Act, Line, Dialog, ThemeSwitch, Field, grow, Problem } from './ui';
 import { useGet, useKeys, notify } from './data';
-import { management, selfService, ownerLink, staffLink, medicalLink } from './owner/navigation';
+import {
+  management,
+  selfService,
+  ownerLink,
+  staffLink,
+  posLink,
+  type Nav,
+  type Groups,
+} from './owner/navigation';
+import { Sidebar, NavigationItem } from './Sidebar';
 import { useResource } from './owner/api';
 import { canUseMedical } from './owner/model';
 import { Account } from './Account';
-type Nav = [string, string, LucideIcon, number?];
-const sections: [string, Nav[]][] = [
+const sections: Groups = [
   [
     '',
     [
@@ -101,7 +104,7 @@ const sections: [string, Nav[]][] = [
     ],
   ],
 ];
-const adminNav: [string, Nav[]][] = [
+const adminNav: Groups = [
   [
     'Super Admin',
     [
@@ -203,7 +206,7 @@ function Workspace({
   medical?: boolean;
   employeeName?: string;
 }) {
-  const { c, dark, phone, small, wide, muted, subtle, width } = useSpace(),
+  const { c, dark, phone, small, wide, muted, subtle } = useSpace(),
     user = useAuthStore((s) => s.user),
     view = useView(),
     path = usePathname();
@@ -222,29 +225,37 @@ function Workspace({
   const [pref, setPref] = useState(() => store.getString('nexsyrus.sidebar.collapsed'));
   const { reduceMotion } = useGlassPreferences();
   const [skip, showSkip] = useState(false);
-  const compact = admin ? width <= 760 : !phone && (pref ? pref === 'true' : !wide),
+  // Keep tablet content at full width when expanding navigation over the rail.
+  const compact = !wide || pref === 'true',
     ok = (p: string) => !ownerOnly.includes(p) || ['SUPER_ADMIN', 'OWNER'].includes(user?.role || '');
   const managing = path.startsWith('/owner'),
     self = path.startsWith('/employee');
   const storeView = !admin && !managing && !self;
   const homePath = admin ? '/admin/dashboard' : managing ? '/owner' : self ? '/employee' : '/dashboard';
-  const groups: [string, Nav[]][] = admin
-      ? adminNav
-      : managing
-        ? management
-        : self
-          ? [...selfService, ...(medical ? medicalLink : [])]
-          : [
-              ...(owner || medical ? [['', [owner ? ownerLink : staffLink]] as [string, Nav[]]] : []),
-              ...sections,
-            ],
-    items = groups
-      .flatMap((g) => g[1])
-      .concat(storeView ? shortcuts : [])
-      .filter((i) => ok(i[1]));
-  const active = items
-    .filter((i) => i[1] === path || path.startsWith(i[1] + '/'))
-    .sort((a, b) => b[1].length - a[1].length)[0];
+  let workspaceLink: Nav | undefined;
+  if (managing || (self && medical)) workspaceLink = posLink;
+  else if (storeView && owner) workspaceLink = ownerLink;
+  else if (storeView && medical) workspaceLink = staffLink;
+  const groups: Groups = admin
+    ? adminNav
+    : managing
+      ? management
+      : self
+        ? selfService
+        : sections.map(([title, links]) => [title, links.filter((item) => ok(item[1]))]);
+  const pages = groups.flatMap((g) => g[1]);
+  const items = [
+    ...(workspaceLink ? [workspaceLink] : []),
+    ...pages,
+    ...(storeView ? shortcuts.filter((item) => ok(item[1])) : []),
+  ];
+  // Shortcuts can own the breadcrumb while a parent page stays selected in the sidebar.
+  const current = (list: Nav[]) =>
+    list
+      .filter((i) => i[1] === path || path.startsWith(i[1] + '/'))
+      .sort((a, b) => b[1].length - a[1].length)[0];
+  const active = current(items);
+  const selectedPage = current(pages);
   const profile = useGet('/clinics/me', undefined, storeView);
   const shop = managing
     ? 'Owner workspace'
@@ -290,15 +301,21 @@ function Workspace({
         ),
     )
     .slice(0, 8);
-  function jump(p: string) {
+  function dismiss() {
     open('');
     setQ('');
+  }
+  function jump(p: string) {
+    dismiss();
     router.navigate(p as never);
   }
   useEffect(() => {
     open('');
     setQ('');
   }, [path]);
+  useEffect(() => {
+    if (wide && !small && dialog === 'menu') open('');
+  }, [wide, small, dialog]);
   useEffect(() => {
     const a = Keyboard.addListener('keyboardDidShow', () => kb(true)),
       b = Keyboard.addListener('keyboardDidHide', () => kb(false)),
@@ -341,184 +358,32 @@ function Workspace({
       jump(dest[1]);
     }
   });
-  function link([name, url, Icon, key]: Nav, mini = false) {
-    const selected = active?.[1] === url;
+  function link(item: Nav) {
     return (
-      <Interaction
-        key={url}
-        href={url}
-        label={name}
-        selected={selected}
-        duration={140}
-        onPress={() => {
-          open('');
-          setQ('');
-        }}
-        style={{
-          borderLeftWidth: admin ? 0 : 3,
-          borderLeftColor: selected ? c.primary : 'transparent',
-          flexDirection: 'row',
-          alignItems: 'center',
-          gap: 10,
-          paddingHorizontal: 9,
-          minHeight: phone || admin ? 44 : 38,
-          borderRadius: admin ? 12 : 7,
-          justifyContent: mini ? 'center' : 'flex-start',
-          backgroundColor: selected ? (admin ? c.primaryLight : c.border) : 'transparent',
-        }}
-        activeStyle={{ backgroundColor: selected ? c.border : subtle }}
-      >
-        <Icon size={18} color={selected ? c.primary : c.text.primary} strokeWidth={1.8} />
-        {!mini && (
-          <>
-            <T
-              lines={1}
-              bold={selected}
-              size={13}
-              color={selected ? c.primary : c.text.primary}
-              style={grow}
-            >
-              {name}
-            </T>
-            {!!key && !phone && (
-              <T mono muted size={10}>
-                F{key}
-              </T>
-            )}
-          </>
-        )}
-      </Interaction>
+      <NavigationItem key={item[1]} item={item} selected={active?.[1] === item[1]} onPress={dismiss} />
     );
   }
-  const side = (
-    <Col
-      style={{
-        width: admin ? (compact ? 64 : 232) : compact ? 76 : 244,
-        ...transition('width', reduceMotion ? 0 : 180),
-        height: '100%',
-        gap: 0,
-        backgroundColor: c.surface,
-        borderRightWidth: 1,
-        borderColor: c.border,
+  const sidebar = (drawer: boolean) => (
+    <Sidebar
+      key={homePath}
+      shop={shop}
+      logo={storeView ? profile.data?.logo_url : undefined}
+      subtitle={admin ? 'Super admin' : storeView ? 'Nexsyrus POS' : 'Nexsyrus'}
+      userName={user?.name || user?.email}
+      groups={groups}
+      workspaceLink={workspaceLink}
+      selected={selectedPage?.[1]}
+      compact={!drawer && compact}
+      drawer={drawer}
+      homePath={homePath}
+      openGroup={open}
+      dismiss={dismiss}
+      toggle={() => {
+        if (!wide) return open('menu');
+        setPref(String(!compact));
+        store.set('nexsyrus.sidebar.collapsed', String(!compact));
       }}
-    >
-      <Line
-        style={{
-          padding: admin && compact ? 6 : 12,
-          justifyContent: 'center',
-          borderBottomWidth: 1,
-          borderColor: c.border,
-        }}
-      >
-        <Pressable
-          accessibilityRole="link"
-          accessibilityLabel={shop + ' · Dashboard'}
-          onPress={() => jump(homePath)}
-          style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: compact ? undefined : 1 }}
-        >
-          {admin ? (
-            <Col style={{ gap: 3, padding: compact ? 0 : 8, paddingVertical: 10 }}>
-              <T bold size={compact ? 10 : 18}>
-                Nexsyrus
-              </T>
-              {!compact && (
-                <T muted size={10} style={{ letterSpacing: 1.3 }}>
-                  SUPER ADMIN
-                </T>
-              )}
-            </Col>
-          ) : storeView && profile.data?.logo_url ? (
-            <Image
-              source={{ uri: profile.data.logo_url }}
-              style={{ width: 32, height: 32, borderRadius: 8 }}
-            />
-          ) : (
-            <Store size={22} color={c.primary} />
-          )}
-          {!admin && !compact && (
-            <T bold style={grow} lines={1}>
-              {shop}
-            </T>
-          )}
-        </Pressable>
-        {!admin && (
-          <Act
-            label={phone ? 'Close navigation' : compact ? 'Expand sidebar' : 'Collapse sidebar'}
-            only
-            compact
-            kind="quiet"
-            icon={phone ? X : compact ? PanelLeftOpen : PanelLeftClose}
-            onPress={() => {
-              if (phone) return open('');
-              setPref(String(!compact));
-              store.set('nexsyrus.sidebar.collapsed', String(!compact));
-            }}
-          />
-        )}
-      </Line>
-      <ScrollView contentContainerStyle={{ paddingHorizontal: admin && compact ? 8 : 12 }}>
-        {groups.map(([title, links]) => (
-          <Col
-            key={title || links[0][1]}
-            style={{ gap: 2, paddingVertical: 10, borderBottomWidth: 1, borderColor: c.border }}
-          >
-            {!!title && !compact && !admin && (
-              <T muted bold size={10} style={{ marginLeft: 9, letterSpacing: 0.9, marginBottom: 4 }}>
-                {title.toUpperCase()}
-              </T>
-            )}
-            {compact && title && title !== 'Account' && !admin ? (
-              <Act
-                label={title + ' pages'}
-                only
-                icon={links[0][2]}
-                kind={links.includes(active) ? 'soft' : 'quiet'}
-                onPress={() => open(title)}
-              />
-            ) : (
-              links.filter((i) => ok(i[1])).map((i) => link(i, compact))
-            )}
-          </Col>
-        ))}
-      </ScrollView>
-      <Line
-        style={{
-          padding: admin && compact ? 8 : 14,
-          justifyContent: admin && compact ? 'center' : 'space-between',
-          borderTopWidth: 1,
-          borderColor: c.border,
-        }}
-      >
-        {!admin && !compact && (
-          <T muted size={11}>
-            {storeView ? 'Nexsyrus POS' : 'Nexsyrus'}
-          </T>
-        )}
-        <Interaction
-          label="Sign out"
-          onPress={logout}
-          style={{
-            minHeight: phone ? 44 : 32,
-            paddingHorizontal: 6,
-            borderRadius: 6,
-            justifyContent: 'center',
-          }}
-          activeStyle={{ backgroundColor: 'crimson' }}
-          duration={140}
-        >
-          {(over) => (
-            <Line style={{ gap: 7 }}>
-              <LogOut size={16} color={over ? '#fff' : muted} />
-              {!compact && (
-                <T bold size={admin ? 13 : 10} color={over ? '#fff' : muted}>
-                  {admin ? 'Sign Out' : 'Sign out'}
-                </T>
-              )}
-            </Line>
-          )}
-        </Interaction>
-      </Line>
-    </Col>
+    />
   );
   const searchButton = (
     <Pressable
@@ -547,24 +412,30 @@ function Workspace({
       </T>
     </Pressable>
   );
-  const dock: Nav[] = managing
-    ? [
-        ['Overview', '/owner', LayoutDashboard],
-        ['Staff', '/owner/employees', Users],
-        ['Payroll', '/owner/payroll', Wallet],
-      ]
-    : self
-      ? selfService[0][1].slice(0, 3)
-      : [
-          ['Home', '/dashboard', LayoutDashboard],
-          ['Stock', '/inventory', PackageSearch],
-          ['Sales', '/billing', Receipt],
-          ...(owner
-            ? [['Owner', '/owner', ownerLink[2]] as Nav]
-            : medical
-              ? [['My day', '/employee', staffLink[2]] as Nav]
-              : []),
-        ];
+  const dock: Nav[] = admin
+    ? adminNav[0][1].map(([name, url, icon], i) => [
+        ['Home', 'Clinics', 'Users', 'Health'][i] || name,
+        url,
+        icon,
+      ])
+    : managing
+      ? [
+          ['Overview', '/owner', LayoutDashboard],
+          ['Staff', '/owner/employees', Users],
+          ['Payroll', '/owner/payroll', Wallet],
+        ]
+      : self
+        ? selfService[0][1].slice(0, 3)
+        : [
+            ['Home', '/dashboard', LayoutDashboard],
+            ['Stock', '/inventory', PackageSearch],
+            ['Sales', '/billing', Receipt],
+            ...(owner
+              ? [['Owner', '/owner', ownerLink[2]] as Nav]
+              : medical
+                ? [['My day', '/employee', staffLink[2]] as Nav]
+                : []),
+          ];
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: c.background, flexDirection: 'row' }}>
       {Platform.OS === 'web' && (
@@ -592,7 +463,7 @@ function Workspace({
           <T color={c.primary}>Skip to page content</T>
         </Pressable>
       )}
-      {(admin || !phone) && side}
+      {!small && sidebar(false)}
       <Col style={{ ...grow, gap: 0 }}>
         {!admin && (
           <Line
@@ -737,7 +608,7 @@ function Workspace({
             }}
           />
         </View>
-        {!admin && phone && !keyboard && (
+        {small && !keyboard && (
           <Line
             style={{
               marginHorizontal: 12,
@@ -752,12 +623,15 @@ function Workspace({
             }}
           >
             {[...dock, ['More', '', Grid2X2] as Nav].map(([name, url, I]) => {
-              const color = url && (storeView ? path.startsWith(url) : path === url) ? c.primary : muted;
+              const selected = url ? (storeView ? path.startsWith(url) : path === url) : dialog === 'menu';
+              const color = selected ? c.primary : muted;
               return (
                 <Pressable
                   key={name}
                   accessibilityRole="button"
                   accessibilityLabel={name}
+                  accessibilityState={{ selected }}
+                  aria-expanded={url ? undefined : dialog === 'menu'}
                   style={{
                     alignItems: 'center',
                     justifyContent: 'center',
@@ -780,10 +654,15 @@ function Workspace({
         )}
       </Col>
       {dialog === 'menu' && (
-        <Modal visible transparent animationType="fade" onRequestClose={() => open('')}>
+        <Modal
+          visible
+          transparent
+          animationType={reduceMotion ? 'none' : 'fade'}
+          onRequestClose={dismiss}
+        >
           <SafeAreaView style={{ flex: 1, backgroundColor: '#0006' }}>
-            <Pressable style={{ position: 'absolute', inset: 0 }} onPress={() => open('')} />
-            <Reveal style={{ height: '100%', width: 244 }}>{side}</Reveal>
+            <Pressable accessible={false} style={{ position: 'absolute', inset: 0 }} onPress={dismiss} />
+            {sidebar(true)}
           </SafeAreaView>
         </Modal>
       )}

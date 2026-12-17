@@ -18,12 +18,15 @@ export function transition(properties: string, duration: number, timing = 'ease'
   } as ViewStyle;
 }
 type InteractionProps = {
+  ref?: React.Ref<View>;
   label: string;
   testID?: string;
   href?: string;
   onPress?: () => void;
   disabled?: boolean;
   selected?: boolean;
+  expanded?: boolean;
+  current?: 'location' | 'page';
   hitSlop?: number;
   style?: ViewStyle;
   activeStyle?: ViewStyle;
@@ -35,12 +38,15 @@ type InteractionProps = {
 // Links retain native browser semantics, including open-in-new-tab. Only pointer
 // hover and keyboard focus persist the highlight. Touch always ends on release.
 export function Interaction({
+  ref,
   label,
   href,
   testID,
   onPress,
   disabled,
   selected,
+  expanded,
+  current,
   hitSlop,
   style,
   activeStyle,
@@ -70,10 +76,13 @@ export function Interaction({
   }, [active, fill, ms]);
   const card = (
     <Pressable
+      ref={ref}
       testID={testID}
       accessibilityRole={href ? 'link' : 'button'}
       accessibilityLabel={label}
-      accessibilityState={{ disabled, selected }}
+      accessibilityState={{ disabled, selected, expanded }}
+      aria-expanded={expanded}
+      aria-current={Platform.OS === 'web' ? current : undefined}
       disabled={disabled}
       hitSlop={hitSlop}
       onPress={onPress}

@@ -29,6 +29,7 @@ const server = http.createServer((req, res) => {
 });
 const { responses, user, med } = require('./fixtures.cjs');
 const ownerSuite = process.argv.includes('--owner');
+const { checkSidebar } = require('./sidebar-smoke.cjs');
 const { fixtures, checkOwner } = require('./owner-smoke.cjs');
 const errors = [],
   writes = [];
@@ -211,6 +212,7 @@ async function run() {
       await page.waitForURL('**/dashboard');
       await btn('Exit clinic view').click();
       await page.waitForURL('**/admin/clinics');
+      await checkSidebar({ page, visit, login, btn });
       await login();
       for (const width of [320, 390, 768]) {
         await page.setViewportSize({ width, height: 840 });

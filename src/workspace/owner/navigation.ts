@@ -21,10 +21,10 @@ import {
 } from 'lucide-react-native';
 
 export type Nav = [string, string, LucideIcon, number?];
-type Groups = [string, Nav[]][];
+export type Groups = [string, Nav[]][];
 export const ownerLink: Nav = ['Owner workspace', '/owner', BriefcaseBusiness];
 export const staffLink: Nav = ['My workspace', '/employee', BookUser];
-const pos: Nav = ['Medical POS', '/dashboard', Store];
+export const posLink: Nav = ['Medical POS', '/dashboard', Store];
 
 export const management: Groups = [
   [
@@ -67,7 +67,6 @@ export const management: Groups = [
     [
       ['Activity log', '/owner/activity', Activity],
       ['Owner settings', '/owner/settings', Settings],
-      pos,
     ],
   ],
 ];
@@ -83,4 +82,3 @@ export const selfService: Groups = [
     ],
   ],
 ];
-export const medicalLink: Groups = [['Store', [pos]]];
