@@ -194,17 +194,31 @@ async function run() {
     await page.getByRole('button', { name: 'Expand sidebar' }).click();
     await page.getByRole('button', { name: 'Switch to dark mode' }).click();
     await page.getByRole('button', { name: 'Switch to light mode' }).click();
+    await page.getByRole('button', { name: 'Switch to dark mode' }).waitFor();
     assert.deepEqual(errors, []);
     const phone = await pageFor(browser, false, 390, false, true);
     await phone.visit('/dashboard');
+    const highlight = phone.page.getByTestId('dock-highlight');
+    const home = await highlight.boundingBox();
+    const stock = await phone.page.getByRole('button', { name: 'Stock', exact: true }).boundingBox();
     await phone.page.getByTestId('quick-1').tap();
     await phone.page.waitForURL('**/inventory');
+    await phone.page.waitForFunction(
+      ([el, x]) => Math.abs(el.getBoundingClientRect().x - x) < 1,
+      [await highlight.elementHandle(), stock.x],
+    );
     await phone.page.goBack();
     await phone.page.waitForTimeout(450);
+    assert.ok(Math.abs((await highlight.boundingBox()).x - home.x) < 1);
     assert.equal(await phone.page.getByTestId('quick-1-fill').evaluate((n) => n.offsetWidth), 0);
     assert.deepEqual(phone.errors, []);
     const reduced = await pageFor(browser, false, 1440, false, false);
     await reduced.visit('/dashboard');
+    await reduced.page.getByRole('button', { name: 'Switch to dark mode' }).click();
+    assert.equal(
+      await reduced.page.evaluate(() => document.getAnimations().some((a) => a.transitionProperty === 'background-color')),
+      false,
+    );
     await reduced.page.getByTestId('quick-0').hover();
     assert.equal(
       await reduced.page.getByTestId('quick-0-fill').evaluate((n) => getComputedStyle(n).transitionDuration),

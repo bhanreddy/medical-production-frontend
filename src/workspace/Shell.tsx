@@ -22,7 +22,6 @@ import {
   CalendarClock,
   Settings,
   Upload,
-  Grid2X2,
   Store,
   Bell,
   RefreshCw,
@@ -51,6 +50,7 @@ import {
   type Nav,
   type Groups,
 } from './owner/navigation';
+import { Dock } from './Dock';
 import { Sidebar, NavigationItem } from './Sidebar';
 import { useResource } from './owner/api';
 import { canUseMedical } from './owner/model';
@@ -609,48 +609,12 @@ function Workspace({
           />
         </View>
         {small && !keyboard && (
-          <Line
-            style={{
-              marginHorizontal: 12,
-              marginBottom: 8,
-              padding: 5,
-              height: 68,
-              gap: 2,
-              borderRadius: 16,
-              borderWidth: 1,
-              borderColor: c.border,
-              backgroundColor: c.surface,
-            }}
-          >
-            {[...dock, ['More', '', Grid2X2] as Nav].map(([name, url, I]) => {
-              const selected = url ? (storeView ? path.startsWith(url) : path === url) : dialog === 'menu';
-              const color = selected ? c.primary : muted;
-              return (
-                <Pressable
-                  key={name}
-                  accessibilityRole="button"
-                  accessibilityLabel={name}
-                  accessibilityState={{ selected }}
-                  aria-expanded={url ? undefined : dialog === 'menu'}
-                  style={{
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    flex: 1,
-                    height: '100%',
-                    gap: 4,
-                    borderRadius: 8,
-                    backgroundColor: color === c.primary ? c.primaryLight : undefined,
-                  }}
-                  onPress={() => (url ? jump(url) : open('menu'))}
-                >
-                  <I size={20} color={color} />
-                  <T bold color={color} size={11}>
-                    {name}
-                  </T>
-                </Pressable>
-              );
-            })}
-          </Line>
+          <Dock
+            items={dock}
+            selected={storeView ? current(dock)?.[1] : path}
+            menuOpen={dialog === 'menu'}
+            onSelect={(url) => (url ? jump(url) : open('menu'))}
+          />
         )}
       </Col>
       {dialog === 'menu' && (

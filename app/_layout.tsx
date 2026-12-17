@@ -16,6 +16,7 @@ import { restore, clinicView } from '@/workspace/session';
 import { JetBrainsMono_500Medium } from '@expo-google-fonts/jetbrains-mono/500Medium';
 import { useAuthStore } from '@/stores/authStore';
 import { SecureStorage } from '@/lib/secureStorage';
+import { ThemeFade } from '@/workspace/ThemeSwitch';
 import { Page, Act } from '@/workspace/ui';
 
 function QueryLifecycleProvider() {
@@ -88,6 +89,7 @@ export default function RootLayout() {
           <BottomSheetModalProvider>
             <QueryLifecycleProvider />
             <Bootstrap />
+            <ThemeFade />
             <ToastProvider />
           </BottomSheetModalProvider>
         </LiquidGlassProvider>

@@ -1,3 +1,4 @@
+import { ThemeFade } from './ThemeSwitch';
 import { Interaction, HoverRow, transition, finePointer } from './Interaction';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import React, { useState, useEffect, type ReactNode } from 'react';
@@ -37,8 +38,6 @@ import {
   RefreshCw,
   AlertCircle,
   Inbox,
-  Sun,
-  Moon,
   type LucideIcon,
 } from 'lucide-react-native';
 import { useTheme } from '@/theme/useTheme';
@@ -347,43 +346,7 @@ export function Act({
     </Pressable>
   );
 }
-export function ThemeSwitch() {
-  const { dark, toggleTheme } = useSpace(),
-    { reduceMotion } = useGlassPreferences();
-  const Icon = dark ? Moon : Sun;
-  function toggle() {
-    if (Platform.OS === 'web' && !reduceMotion) {
-      const root = document.documentElement;
-      const sheet = document.createElement('style');
-      sheet.textContent =
-        '@media(prefers-reduced-motion:no-preference){#root *{transition-property:color,background-color,border-color,outline-color,fill,stroke!important;transition-duration:1740ms!important;transition-timing-function:cubic-bezier(.65,0,.35,1)!important}}';
-      root.querySelector('[data-theme-fade]')?.remove();
-      sheet.dataset.themeFade = 'true';
-      document.head.appendChild(sheet);
-      setTimeout(() => sheet.remove(), 1800);
-    }
-    toggleTheme();
-  }
-  return (
-    <Interaction
-      label={'Switch to ' + (dark ? 'light' : 'dark') + ' mode'}
-      onPress={toggle}
-      style={{
-        width: 36,
-        height: 36,
-        borderRadius: 18,
-        borderWidth: 1,
-        borderColor: dark ? '#283d60' : '#bae3ff',
-        alignItems: 'center',
-        justifyContent: 'center',
-        backgroundColor: dark ? '#142946' : '#aaddff',
-      }}
-      activeStyle={{ backgroundColor: dark ? '#213f63' : '#c6edff' }}
-    >
-      <Icon size={19} color={dark ? '#f6f7ff' : '#9a4200'} />
-    </Interaction>
-  );
-}
+export { ThemeSwitch } from './ThemeSwitch';
 export function Calendar({
   trigger,
   max,
@@ -852,6 +815,7 @@ export function Dialog({
                     {footer}
                   </Line>
                 )}
+                {headerAction && Platform.OS !== 'web' && <ThemeFade />}
               </Animated.View>
             </Container>
           </KeyboardAvoidingView>
