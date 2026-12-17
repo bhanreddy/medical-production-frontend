@@ -1,53 +1,64 @@
-import { useState, useEffect } from 'react';
-import api from '../lib/api';
-import type { Expense } from '../core/types';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { expensesApi } from '@/api/expenses';
+import { useUIStore } from '@/stores/uiStore';
 
-export interface ExpenseMetrics {
-    dailyTotal: number;
-    monthlyTotal: number;
+/* ─── Types ─────────────────────────────────────────── */
+
+interface ExpenseParams {
+  page?: number;
+  category?: string;
+  from?: string;
+  to?: string;
 }
 
-export const useExpenses = () => {
-    const [expenses, setExpenses] = useState<Expense[]>([]);
-    const [metrics, setMetrics] = useState<ExpenseMetrics>({ dailyTotal: 0, monthlyTotal: 0 });
-    const [isLoading, setIsLoading] = useState(true);
+/* ─── Query Hooks ───────────────────────────────────── */
 
-    const fetchExpenses = async () => {
-        setIsLoading(true);
-        try {
-            const res = await api.get('/expenses');
-            const allExpenses: Expense[] = res.data?.data || res.data || [];
-            setExpenses(allExpenses.slice(0, 50));
+export function useExpenses(params?: ExpenseParams) {
+  return useQuery({
+    queryKey: ['expenses', params],
+    queryFn: () => expensesApi.getExpenses(params),
+  });
+}
 
-            // Calc Metrics
-            const today = new Date().toISOString().split('T')[0];
-            const startOfMonth = today.substring(0, 7) + '-01'; // YYYY-MM-01
+export function useExpenseSummary(from?: string, to?: string) {
+  return useQuery({
+    queryKey: ['expense-summary', from, to],
+    queryFn: () => expensesApi.getExpenseSummary(from, to),
+  });
+}
 
-            // Queries for Stats
-            const daily = allExpenses.filter((e: Expense) => e.date === today);
-            const dailySum = daily.reduce((acc: number, curr: Expense) => acc + curr.amount, 0);
+/* ─── Mutation Hooks ────────────────────────────────── */
 
-            const monthly = allExpenses.filter((e: Expense) => e.date >= startOfMonth);
-            const monthlySum = monthly.reduce((acc: number, curr: Expense) => acc + curr.amount, 0);
+export function useCreateExpense() {
+  const qc = useQueryClient();
+  const addToast = useUIStore.getState().addToast;
 
-            setMetrics({
-                dailyTotal: dailySum,
-                monthlyTotal: monthlySum
-            });
+  return useMutation({
+    mutationFn: expensesApi.createExpense,
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['expenses'] });
+      qc.invalidateQueries({ queryKey: ['expense-summary'] });
+      addToast('Expense recorded', 'success');
+    },
+    onError: () => {
+      addToast('Failed to record expense', 'error');
+    },
+  });
+}
 
-        } catch (error) {
-            console.error("Failed to fetch expenses", error);
-        } finally {
-            setIsLoading(false);
-        }
-    };
+export function useDeleteExpense() {
+  const qc = useQueryClient();
+  const addToast = useUIStore.getState().addToast;
 
-    useEffect(() => {
-        fetchExpenses();
-    }, []);
-
-    // Helper to refresh after add
-    const refresh = () => fetchExpenses();
-
-    return { expenses, metrics, isLoading, refresh };
-};
+  return useMutation({
+    mutationFn: expensesApi.deleteExpense,
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['expenses'] });
+      qc.invalidateQueries({ queryKey: ['expense-summary'] });
+      addToast('Expense deleted', 'success');
+    },
+    onError: () => {
+      addToast('Failed to delete expense', 'error');
+    },
+  });
+}

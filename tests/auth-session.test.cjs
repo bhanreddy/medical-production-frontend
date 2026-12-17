@@ -1,35 +1,28 @@
-const { test } = require("node:test");
-const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
-const ts = require("typescript");
-const axios = require("axios");
-function load(file, mocks, globals = {}) {
-  const source = fs
-    .readFileSync(path.join(__dirname, "../src", file), "utf8")
-    .replace("import.meta.env.VITE_API_URL", '""');
-  const compiled = ts.transpileModule(source, {
-    compilerOptions: {
-      target: ts.ScriptTarget.ES2022,
-      module: ts.ModuleKind.CommonJS,
-      esModuleInterop: true,
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const ts = require('typescript');
+const axios = require('axios');
+const { EventEmitter } = require('node:events');
+function load(file, mocks) {
+  const compiled = ts.transpileModule(
+    fs.readFileSync(path.join(__dirname, '../src', file), 'utf8'),
+    {
+      compilerOptions: {
+        target: ts.ScriptTarget.ES2022,
+        module: ts.ModuleKind.CommonJS,
+        esModuleInterop: true,
+      },
     },
-  }).outputText;
+  ).outputText;
   const module = { exports: {} };
   vm.runInNewContext(compiled, {
     module,
     exports: module.exports,
     console,
-    sessionStorage: (() => {
-      const values = new Map();
-      return {
-        getItem: (key) => values.get(key) ?? null,
-        setItem: (key, value) => values.set(key, String(value)),
-        removeItem: (key) => values.delete(key),
-      };
-    })(),
-    ...globals,
+    process: { env: {} },
     require: (name) => {
       assert.ok(name in mocks, `Unexpected dependency: ${name}`);
       return mocks[name];
@@ -37,11 +30,7 @@ function load(file, mocks, globals = {}) {
   });
   return module.exports;
 }
-const session = (access = "old", refresh = "refresh-old") => ({
-  access_token: access,
-  refresh_token: refresh,
-  user: { id: "operator", email: "operator@example.com", user_metadata: {} },
-});
+const flush = () => new Promise((resolve) => setImmediate(resolve));
 function deferred() {
   let resolve, reject;
   const promise = new Promise((a, b) => {
@@ -50,535 +39,274 @@ function deferred() {
   });
   return { promise, resolve, reject };
 }
-const flush = () => new Promise((resolve) => setImmediate(resolve));
-function harness(saved = session()) {
-  let callback,
-    sdkSession = saved;
-  const state = { saved, refreshed: 0, signedOut: 0, removed: [], events: {} };
-  const auth = {
-    onAuthStateChange: (cb) => {
-      callback = cb;
+function harness(initial = []) {
+  const disk = new Map(initial);
+  const native = {
+    getItemAsync: async (key) => disk.get(key) ?? null,
+    setItemAsync: async (key, value) => {
+      disk.set(key, value);
     },
-    getSession: async () => ({ data: { session: sdkSession }, error: null }),
-    refreshSession: async () => {
-      state.refreshed++;
-      sdkSession = session("new", "refresh-new");
-      callback("TOKEN_REFRESHED", sdkSession);
-      return { data: { session: sdkSession }, error: null };
-    },
-    signOut: async (options) => {
-      assert.equal(options.scope, "local");
-      state.signedOut++;
-      sdkSession = null;
-      callback("SIGNED_OUT", null);
+    deleteItemAsync: async (key) => {
+      disk.delete(key);
     },
   };
-  const storage = {
-    getPersistedSupabaseSession: async () => state.saved,
-    setPersistedSupabaseSession: async (value) => {
-      state.saved = value;
-    },
-    clearAllAuthPersistence: async () => {
-      state.saved = null;
-    },
-    authStorage: {
-      removeItem: async (key) => {
-        state.removed.push(key);
-      },
-    },
-    writeJson: async () => {},
-    STORE_KEYS: { AUTH_PROFILE: "profile" },
+  const storage = load('lib/secureStorage.ts', {
+    'expo-secure-store': native,
+  }).SecureStorage;
+  const emitter = new EventEmitter();
+  const network = {
+    post: async () => ({
+      data: { data: { accessToken: 'new', refreshToken: 'rotated' } },
+    }),
   };
-  const { sessionClient: client } = load(
-    "lib/sessionClient.ts",
-    {
-      "./supabase": {
-        supabase: { auth },
-        SUPABASE_AUTH_STORAGE_KEY: "sdk-session",
-      },
-      "./store": storage,
-    },
-    {
-      navigator: { onLine: true },
-      localStorage: { setItem: () => {} },
-      window: {
-        addEventListener: (name, handler) => {
-          state.events[name] = handler;
-        },
-      },
-    },
-  );
-  return {
-    client,
-    state,
-    auth,
-    storage,
-    emit: (value) => callback("TOKEN_REFRESHED", value),
-  };
+  const refresh = load('lib/sessionRefresh.ts', {
+    axios: network,
+    './secureStorage': { SecureStorage: storage },
+    './authEventEmitter': { authEventEmitter: emitter },
+  }).refreshAccessToken;
+  return { disk, native, storage, emitter, network, refresh };
 }
-test("startup restores one session for concurrent callers and prefers current SDK tokens", async () => {
-  const h = harness(session("stale"));
-  let calls = 0;
-  h.auth.getSession = async () => {
+test('the access/refresh pair persists atomically across application restarts', async () => {
+  const h = harness();
+  await h.storage.saveTokens('access', 'refresh');
+  assert.equal(h.disk.size, 1);
+  const restarted = load('lib/secureStorage.ts', {
+    'expo-secure-store': h.native,
+  }).SecureStorage;
+  assert.equal(await restarted.getAccessToken(), 'access');
+  assert.equal(await restarted.getRefreshToken(), 'refresh');
+});
+test('previous installations keep their saved login through legacy key migration', async () => {
+  const h = harness([
+    ['med_pos_access_token', 'old'],
+    ['med_pos_refresh_token', 'old-refresh'],
+  ]);
+  assert.equal(await h.storage.getAccessToken(), 'old');
+  await h.refresh('http://api', 'old');
+  assert.equal(
+    JSON.parse(h.disk.get('med_pos_session_v2')).refreshToken,
+    'rotated',
+  );
+});
+test('secure storage read failures reject instead of returning a signed-out state', async () => {
+  const h = harness();
+  h.native.getItemAsync = async () => {
+    throw new Error('Keychain locked');
+  };
+  await assert.rejects(h.storage.getAccessToken(), /Keychain locked/);
+});
+test('concurrent 401s share one refresh and delayed old-token failures use the renewed token', async () => {
+  const h = harness();
+  await h.storage.saveTokens('old', 'refresh');
+  let calls = 0,
+    events = 0;
+  const gate = deferred();
+  h.emitter.on('TOKEN_REFRESHED', () => events++);
+  h.network.post = async () => {
     calls++;
-    return { data: { session: session("current", "rotated") }, error: null };
+    await gate.promise;
+    return { data: { data: { accessToken: 'new', refreshToken: 'rotated' } } };
   };
-  const results = await Promise.all(
-    Array.from({ length: 12 }, () => h.client.getSession()),
+  const requests = Array.from({ length: 20 }, () =>
+    h.refresh('http://api', 'old'),
   );
+  await flush();
+  gate.resolve();
+  assert.ok((await Promise.all(requests)).every((value) => value === 'new'));
   assert.equal(calls, 1);
-  assert.ok(results.every((value) => value.access_token === "current"));
-  await flush();
-  assert.equal(h.state.saved.refresh_token, "rotated");
+  assert.equal(events, 1);
+  assert.equal(await h.refresh('http://api', 'old'), 'new');
+  assert.equal(calls, 1);
+  assert.equal(await h.storage.getRefreshToken(), 'rotated');
 });
-test("temporary SDK failures and null auth events retain the known login", async () => {
+for (const message of ['Offline', '503 unavailable', '401 invalid refresh']) {
+  test(`${message}: every waiting request settles and saved credentials remain`, async () => {
+    const h = harness();
+    await h.storage.saveTokens('old', 'refresh');
+    let calls = 0,
+      logout = 0;
+    h.emitter.on('LOGOUT', () => logout++);
+    h.network.post = async () => {
+      calls++;
+      throw new Error(message);
+    };
+    const results = await Promise.allSettled(
+      Array.from({ length: 12 }, () => h.refresh('http://api', 'old')),
+    );
+    assert.ok(results.every((value) => value.status === 'rejected'));
+    assert.equal(calls, 1);
+    assert.equal(logout, 0);
+    assert.equal(await h.storage.getAccessToken(), 'old');
+    assert.equal(await h.storage.getRefreshToken(), 'refresh');
+  });
+}
+test('manual logout during network refresh cannot resurrect credentials', async () => {
   const h = harness();
-  await h.client.getSession();
-  h.emit(null);
-  h.auth.getSession = async () => {
-    throw new Error("Offline");
-  };
-  assert.equal((await h.client.getSession()).user.id, "operator");
-  assert.equal(h.client.hasSavedSession(), true);
-  assert.equal(h.state.signedOut, 0);
-});
-test("simultaneous expired requests share one refresh and persist the rotated pair", async () => {
-  const h = harness();
-  await h.client.getSession();
+  await h.storage.saveTokens('old', 'refresh');
   const gate = deferred();
-  h.auth.refreshSession = async () => {
-    h.state.refreshed++;
+  let events = 0;
+  h.emitter.on('TOKEN_REFRESHED', () => events++);
+  h.network.post = async () => {
     await gate.promise;
-    return { data: { session: session("new", "rotated") }, error: null };
+    return { data: { accessToken: 'late', refreshToken: 'late-refresh' } };
   };
-  const requests = Array.from({ length: 20 }, () => h.client.refresh("old"));
-  await flush();
-  gate.resolve();
-  const results = await Promise.all(requests);
-  assert.equal(h.state.refreshed, 1);
-  assert.ok(results.every((value) => value.access_token === "new"));
-  await flush();
-  assert.equal(h.state.saved.refresh_token, "rotated");
-  assert.equal((await h.client.refresh("old")).access_token, "new");
-  assert.equal(h.state.refreshed, 1);
-});
-test("every caller settles when refresh fails without clearing the session", async () => {
-  const h = harness();
-  await h.client.getSession();
-  h.auth.refreshSession = async () => {
-    h.state.refreshed++;
-    throw new Error("503 unavailable");
-  };
-  const results = await Promise.allSettled(
-    Array.from({ length: 12 }, () => h.client.refresh("old")),
+  const pending = assert.rejects(
+    h.refresh('http://api', 'old'),
+    /Session changed/,
   );
-  assert.ok(results.every((value) => value.status === "rejected"));
-  assert.equal(h.state.refreshed, 1);
-  assert.equal(h.client.peekSession().access_token, "old");
-  assert.equal(h.state.saved.refresh_token, "refresh-old");
-});
-test("manual logout invalidates an in-flight refresh and removes all durable credentials", async () => {
-  const h = harness();
-  await h.client.getSession();
-  const gate = deferred();
-  h.auth.refreshSession = async () => {
-    await gate.promise;
-    h.emit(session("late"));
-    return { data: { session: session("late") }, error: null };
-  };
-  const pending = h.client.refresh("old");
-  const outcome = assert.rejects(pending, /Session changed/);
   await flush();
-  await h.client.signOut();
+  await h.storage.clearAll();
   gate.resolve();
-  await outcome;
-  await flush();
-  assert.equal(await h.client.getSession(), null);
-  assert.equal(h.state.saved, null);
-  assert.equal(h.state.removed.length, 3);
-  assert.equal(h.state.signedOut, 1);
+  await pending;
+  assert.equal(await h.storage.getAccessToken(), null);
+  assert.equal(h.disk.size, 0);
+  assert.equal(events, 0);
 });
-test("a manual logout in another tab clears the UI; SDK refresh-failure events do not", async () => {
+test('manual logout during secure write clears the late pair before restart', async () => {
   const h = harness();
-  await h.client.getSession();
-  const observed = [];
-  h.client.subscribe((value) => observed.push(value));
-  h.emit(null);
-  assert.equal(observed.length, 0);
-  h.state.events.storage({ key: "medpos_manual_signout", newValue: "manual" });
+  await h.storage.saveTokens('old', 'refresh');
+  const gate = deferred();
+  h.native.setItemAsync = async (key, value) => {
+    await gate.promise;
+    h.disk.set(key, value);
+  };
+  const pending = h.storage.updateTokensIfCurrent(
+    'new',
+    'rotated',
+    h.storage.getRevision(),
+  );
   await flush();
-  assert.equal(observed.at(-1), null);
-  assert.equal(await h.client.getSession(), null);
-  assert.equal(h.state.saved, null);
+  const signout = h.storage.clearAll();
+  gate.resolve();
+  assert.equal(await pending, false);
+  await signout;
+  assert.equal(h.disk.size, 0);
+  assert.equal(await h.storage.getAccessToken(), null);
 });
-test("legacy token-only installations restore with the refresh credential", async () => {
-  const h = harness({ access_token: "old", refresh_token: "legacy" });
-  h.auth.getSession = async () => ({ data: { session: null }, error: null });
-  h.auth.refreshSession = async (options) => {
-    assert.equal(options.refresh_token, "legacy");
-    return { data: { session: session("restored") }, error: null };
+test('mobile API retries a protected request once and never loops on a second 401', async () => {
+  const h = harness();
+  await h.storage.saveTokens('old', 'refresh');
+  let rotations = 0,
+    calls = 0;
+  const refreshAccessToken = async (...args) => {
+    rotations++;
+    return h.refresh(...args);
   };
-  assert.equal((await h.client.getSession()).access_token, "restored");
-});
-test("storage recovery never masquerades as an intentional signed-out session", async () => {
-  const h = harness(null);
-  h.storage.getPersistedSupabaseSession = async () => {
-    throw new Error("storage unavailable");
-  };
-  h.auth.getSession = async () => {
-    throw new Error("storage unavailable");
-  };
-  assert.equal(await h.client.getSession(), null);
-  assert.equal(h.client.hasSavedSession(), true);
-});
-let retryPolicy;
-function apiHarness(client) {
-  return load("lib/api.ts", {
+  const { apiClient } = load('api/client.ts', {
     axios,
-    "./apiBaseUrl": { API_BASE_URL: "/api" },
-    "axios-retry": {
+    'axios-retry': {
       __esModule: true,
-      default: (_api, policy) => {
-        retryPolicy = policy;
-      },
+      default: () => {},
       exponentialDelay: () => 0,
       isNetworkError: () => false,
     },
-    "./sessionClient": { sessionClient: client },
-  }).default;
-}
-function unauthorized(config) {
-  return new axios.AxiosError(
-    "Unauthorized",
-    "ERR_BAD_REQUEST",
-    config,
-    {},
-    { status: 401, data: {}, headers: {}, config },
-  );
-}
-test("API refreshes auth/me, retries each 401 once, and never loops on a second 401", async () => {
-  let current = session(),
-    rotations = 0,
-    calls = 0;
-  const client = {
-    getVersion: () => 0,
-    getSession: async () => current,
-    refresh: async () => {
-      rotations++;
-      current = session("new");
-      return current;
-    },
-  };
-  const api = apiHarness(client);
-  api.defaults.adapter = async (config) => {
+    'react-native': { Platform: { OS: 'ios' } },
+    '@/lib/secureStorage': { SecureStorage: h.storage },
+    '@/lib/sessionRefresh': { refreshAccessToken },
+  });
+  apiClient.defaults.adapter = async (config) => {
     calls++;
-    throw unauthorized(config);
+    throw new axios.AxiosError(
+      'Unauthorized',
+      'ERR_BAD_REQUEST',
+      config,
+      {},
+      { status: 401, data: {}, headers: {}, config },
+    );
   };
-  await assert.rejects(api.get("/auth/me"));
+  await assert.rejects(apiClient.get('/auth/me'));
   assert.equal(rotations, 1);
   assert.equal(calls, 2);
+  assert.equal(await h.storage.getAccessToken(), 'new');
 });
-test("bad login credentials never trigger token refresh", async () => {
-  let rotations = 0;
-  const api = apiHarness({
-    getVersion: () => 0,
-    getSession: async () => null,
-    refresh: async () => {
-      rotations++;
-    },
-  });
-  api.defaults.adapter = async (config) => {
-    throw unauthorized(config);
-  };
-  await assert.rejects(api.post("/auth/login"));
-  assert.equal(rotations, 0);
-});
-test("API cannot replay an old account request after manual logout during refresh", async () => {
-  let version = 0,
-    calls = 0;
-  const gate = deferred();
-  const api = apiHarness({
-    getVersion: () => version,
-    getSession: async () => session(),
-    refresh: async () => {
-      await gate.promise;
-      return session("late");
-    },
-  });
-  api.defaults.adapter = async (config) => {
-    calls++;
-    throw unauthorized(config);
-  };
-  const pending = assert.rejects(api.get("/inventory"), /Session changed/);
-  await flush();
-  version++;
-  gate.resolve();
-  await pending;
-  assert.equal(calls, 1);
-});
-function authHarness(
-  savedProfile = { id: "operator", role: "CASHIER", clinic_id: "store" },
-) {
-  let current = session(),
-    version = 0,
-    listener;
-  const state = { dispatched: [], redirects: [], cleared: 0 };
-  const client = {
-    getVersion: () => version,
-    getSession: async () => current,
-    peekSession: () => current,
-    hasSavedSession: () => !!current,
-    persistProfile: async () => {},
-    subscribe: (cb) => {
-      listener = cb;
-      return () => {};
-    },
-    signOut: async () => {
-      version++;
-      current = null;
-    },
-  };
-  const api = {
-    get: async () => {
-      throw new Error("Offline");
-    },
-  };
-  const { useAuth, observeAuthSession } = load(
-    "lib/auth.ts",
-    {
-      zustand: require("zustand"),
-      "./api": api,
-      "./sessionClient": { sessionClient: client },
-      "./store": {
-        readJson: async () => savedProfile,
-        STORE_KEYS: { AUTH_PROFILE: "profile" },
-      },
-      "../state/store": {
-        store: { dispatch: (action) => state.dispatched.push(action) },
-      },
-      "../state/slices": {
-        authSlice: { actions: { logout: () => ({ type: "logout" }) } },
-      },
-      "./queryClient": { queryClient: { clear: () => state.cleared++ } },
-      "../utils/stockAlertSession": { clearStockAlertPopupSession: () => {} },
-    },
-    { window: { location: { replace: (url) => state.redirects.push(url) } } },
-  );
-  return {
-    useAuth,
-    observeAuthSession,
-    api,
-    client,
-    state,
-    emit: (value) => {
-      current = value;
-      listener(value);
-    },
-  };
+function authStoreHarness(h) {
+  return load('stores/authStore.ts', {
+    zustand: require('zustand'),
+    '@/lib/secureStorage': { SecureStorage: h.storage },
+    '@/lib/authEventEmitter': { authEventEmitter: h.emitter },
+    '@/utils/storage': { store: {} },
+  }).useAuthStore;
 }
-test("cached operator profile stays mounted through server outages without granting OWNER", async () => {
-  const h = authHarness();
-  await h.useAuth.getState().checkSession();
-  assert.equal(h.useAuth.getState().role, "CASHIER");
-  assert.equal(h.useAuth.getState().isOwner, false);
-  assert.equal(h.useAuth.getState().isRecovering, false);
-  const stop = h.observeAuthSession();
-  h.emit(session("rotated"));
-  assert.equal(h.useAuth.getState().session.access_token, "rotated");
-  assert.equal(h.useAuth.getState().role, "CASHIER");
-  stop();
-  assert.equal(h.state.redirects.length, 0);
+test('a saved token survives startup even if the optional cached user profile is missing', async () => {
+  const h = harness();
+  await h.storage.saveTokens('old', 'refresh');
+  const store = authStoreHarness(h);
+  assert.equal(await store.getState().hydrateAuthFromSecureStorage(), true);
+  assert.equal(store.getState().token, 'old');
+  assert.equal(store.getState().isAuthenticated, true);
+  h.emitter.emit('TOKEN_REFRESHED', 'new');
+  assert.equal(store.getState().token, 'new');
 });
-test("unavailable profile for a saved login shows recovery instead of inventing permissions", async () => {
-  const h = authHarness(null);
-  await h.useAuth.getState().checkSession();
-  assert.equal(h.useAuth.getState().session.user.id, "operator");
-  assert.equal(h.useAuth.getState().isRecovering, true);
-  assert.equal(h.useAuth.getState().isOwner, false);
-  assert.equal(h.useAuth.getState().canBill, false);
+test('native storage failure shows a retry state without clearing the login', async () => {
+  const h = harness();
+  h.native.getItemAsync = async () => {
+    throw new Error('Keychain locked');
+  };
+  const store = authStoreHarness(h);
+  await store.getState().hydrateAuthFromSecureStorage();
+  assert.equal(store.getState().restoreError, true);
+  assert.equal(h.disk.size, 0);
 });
-test("manual logout during profile lookup cannot put the user back into either auth store", async () => {
-  const h = authHarness();
+test('a late hydration read cannot undo manual logout', async () => {
+  const h = harness([
+    [
+      'med_pos_session_v2',
+      JSON.stringify({ accessToken: 'old', refreshToken: 'refresh' }),
+    ],
+  ]);
   const gate = deferred();
-  h.api.get = async () => {
+  h.native.getItemAsync = async (key) => {
+    const saved = h.disk.get(key) ?? null;
     await gate.promise;
-    return {
-      data: { user: { id: "operator", role: "OWNER", clinic_id: "store" } },
-    };
+    return saved;
   };
-  const pending = h.useAuth.getState().checkSession();
+  const store = authStoreHarness(h);
+  const pending = store.getState().hydrateAuthFromSecureStorage();
   await flush();
-  await h.useAuth.getState().signOut();
+  store.getState().logout();
   gate.resolve();
   await pending;
-  assert.equal(h.useAuth.getState().session, null);
-  assert.equal(h.state.dispatched.at(-1).type, "logout");
-  assert.equal(h.state.cleared, 1);
-  assert.equal(h.state.redirects[0], "/login");
+  assert.equal(store.getState().token, null);
+  assert.equal(store.getState().isAuthenticated, false);
+  h.emitter.emit('TOKEN_REFRESHED', 'late');
+  assert.equal(store.getState().token, null);
 });
-test("routine authenticated requests do not rewrite the same persisted session", async () => {
+
+test('unchecked Remember me keeps native login and refreshed tokens in memory without saving credentials', async () => {
+  const h = harness([['med_pos_session_v2', JSON.stringify({ accessToken: 'old', refreshToken: 'old-refresh' })], ['med_pos_user', JSON.stringify({ id: 'old' })]]);
+  await h.storage.setSessionPersistence(false);
+  await h.storage.saveTokens('access', 'refresh');
+  await h.storage.saveUser({ id: 'operator' });
+  assert.equal(await h.storage.getAccessToken(), 'access');
+  assert.equal((await h.storage.getUser()).id, 'operator');
+  assert.equal(h.disk.size, 0);
+  await h.refresh('http://api', 'access');
+  assert.equal(await h.storage.getAccessToken(), 'new');
+  assert.equal(h.disk.size, 0);
+  const restarted = load('lib/secureStorage.ts', { 'expo-secure-store': h.native }).SecureStorage;
+  assert.equal(await restarted.getAccessToken(), null);
+  assert.equal(await restarted.getUser(), null);
+});
+
+test('checked Remember me persists a new native login after a memory-only session', async () => {
   const h = harness();
-  let writes = 0;
-  h.storage.setPersistedSupabaseSession = async (value) => {
-    writes++;
-    h.state.saved = value;
-  };
-  for (let i = 0; i < 10; i++) await h.client.getSession();
-  await flush();
-  assert.equal(writes, 0);
-  h.emit(session("rotated", "rotated-refresh"));
-  await flush();
-  assert.equal(writes, 1);
+  await h.storage.setSessionPersistence(false);
+  await h.storage.saveTokens('temporary', 'temporary-refresh');
+  await h.storage.setSessionPersistence(true);
+  await h.storage.saveTokens('remembered', 'remembered-refresh');
+  await h.storage.saveUser({ id: 'remembered-operator' });
+  const restarted = load('lib/secureStorage.ts', { 'expo-secure-store': h.native }).SecureStorage;
+  assert.equal(await restarted.getAccessToken(), 'remembered');
+  assert.equal((await restarted.getUser()).id, 'remembered-operator');
 });
-test("desktop store failures are retryable and cannot look like an empty browser session", async () => {
-  let calls = 0;
-  const native = new Map([["sdk-session", "durable-token"]]);
-  const { authStorage } = load(
-    "lib/store.ts",
-    {
-      "@tauri-apps/api/core": { isTauri: () => true },
-      "@tauri-apps/plugin-store": {
-        load: async () => {
-          calls++;
-          if (calls === 1) throw new Error("Desktop storage unavailable");
-          return { get: async (key) => native.get(key) ?? null };
-        },
-      },
-    },
-    { window: {}, localStorage: { getItem: () => null } },
-  );
-  await assert.rejects(
-    authStorage.getItem("sdk-session"),
-    /Desktop storage unavailable/,
-  );
-  assert.equal(await authStorage.getItem("sdk-session"), "durable-token");
-  assert.equal(calls, 2);
-});
-test("browser tokens migrate to durable desktop storage and no stale browser copy survives logout", async () => {
-  const native = new Map(),
-    browser = new Map([["sdk-session", "old-browser-token"]]);
-  const { authStorage } = load(
-    "lib/store.ts",
-    {
-      "@tauri-apps/api/core": { isTauri: () => true },
-      "@tauri-apps/plugin-store": {
-        load: async () => ({
-          get: async (key) => native.get(key) ?? null,
-          set: async (key, value) => native.set(key, value),
-          delete: async (key) => native.delete(key),
-          save: async () => {},
-        }),
-      },
-    },
-    {
-      window: {},
-      localStorage: {
-        getItem: (key) => browser.get(key) ?? null,
-        removeItem: (key) => browser.delete(key),
-      },
-    },
-  );
-  assert.equal(await authStorage.getItem("sdk-session"), "old-browser-token");
-  await authStorage.setItem("sdk-session", "rotated-desktop-token");
-  assert.equal(browser.has("sdk-session"), false);
-  assert.equal(
-    await authStorage.getItem("sdk-session"),
-    "rotated-desktop-token",
-  );
-  await authStorage.removeItem("sdk-session");
-  assert.equal(await authStorage.getItem("sdk-session"), null);
-});
-test("background subscription cache writes from a signed-out session are discarded", async () => {
+
+test('explicit logout clears a memory-only native session', async () => {
   const h = harness();
-  await h.client.getSession();
-  const expected = h.client.getVersion();
-  let writes = 0;
-  h.storage.writeJson = async () => {
-    writes++;
-  };
-  await h.client.signOut();
-  await h.client.persistSubscription(
-    { entitled: true, showRenewalBanner: false },
-    expected,
-  );
-  assert.equal(writes, 0);
-});
-
-test("transient read failures can retry but committed writes are never automatically repeated", () => {
-  apiHarness({});
-  const error = (method) => ({ config: { method }, response: { status: 503 } });
-  assert.equal(retryPolicy.retryCondition(error("get")), true);
-  for (const method of ["post", "put", "patch", "delete"])
-    assert.equal(retryPolicy.retryCondition(error(method)), false);
-  assert.equal(
-    retryPolicy.retryCondition({
-      config: { method: "get" },
-      response: { status: 400 },
-    }),
-    false,
-  );
-});
-
-function persistenceHarness(desktop = false, browserValues = new Map(), tabValues = new Map(), nativeValues = new Map()) {
-  const storage = values => ({
-    getItem: key => values.get(key) ?? null,
-    setItem: (key, value) => values.set(key, String(value)),
-    removeItem: key => values.delete(key),
-  });
-  const api = load('lib/store.ts', {
-    '@tauri-apps/api/core': { isTauri: () => desktop },
-    '@tauri-apps/plugin-store': { load: async () => ({
-      get: async key => nativeValues.get(key) ?? null,
-      set: async (key, value) => nativeValues.set(key, value),
-      delete: async key => nativeValues.delete(key),
-      save: async () => {},
-    }) },
-  }, { window: {}, localStorage: storage(browserValues), sessionStorage: storage(tabValues) });
-  return { ...api, browserValues, tabValues, nativeValues };
-}
-
-test('unchecked Remember me keeps SDK and POS credentials in the current tab and survives a reload', async () => {
-  const h = persistenceHarness();
-  await h.setSessionPersistence(false, 'sdk-session');
-  await h.authStorage.setItem('sdk-session', 'tab-token');
-  await h.setPersistedSupabaseSession(session());
-  await h.writeJson(h.STORE_KEYS.AUTH_PROFILE, { id: 'operator' });
-  assert.equal(h.browserValues.has('sdk-session'), false);
-  assert.equal(h.browserValues.has(h.STORE_KEYS.SUPABASE_SESSION), false);
-  const reloaded = persistenceHarness(false, h.browserValues, h.tabValues);
-  assert.equal(await reloaded.authStorage.getItem('sdk-session'), 'tab-token');
-  assert.equal((await reloaded.getPersistedSupabaseSession()).user.id, 'operator');
-  const newTab = persistenceHarness(false, h.browserValues);
-  assert.equal(await newTab.authStorage.getItem('sdk-session'), null);
-  assert.equal(await newTab.getPersistedSupabaseSession(), null);
-  await reloaded.authStorage.removeItem('sdk-session');
-  await reloaded.clearAllAuthPersistence();
-  assert.equal(h.tabValues.has('sdk-session'), false);
-  assert.equal(await reloaded.getPersistedSupabaseSession(), null);
-});
-
-test('Remember me retains browser login across tabs and clears an older tab-only identity', async () => {
-  const h = persistenceHarness();
-  await h.setSessionPersistence(false, 'sdk-session');
-  await h.authStorage.setItem('sdk-session', 'old-tab-token');
-  await h.setSessionPersistence(true, 'sdk-session');
-  await h.authStorage.setItem('sdk-session', 'remembered-token');
-  await h.setPersistedSupabaseSession(session('remembered'));
-  assert.equal(h.tabValues.has('sdk-session'), false);
-  const newTab = persistenceHarness(false, h.browserValues);
-  assert.equal(await newTab.authStorage.getItem('sdk-session'), 'remembered-token');
-  assert.equal((await newTab.getPersistedSupabaseSession()).access_token, 'remembered');
-});
-
-test('unchecked Remember me removes desktop durable credentials and writes no new durable tokens', async () => {
-  const native = new Map([['sdk-session', 'old-token'], ['supabase_session_json', 'old-pos-token'], ['auth_profile_json', 'old-profile']]);
-  const h = persistenceHarness(true, new Map(), new Map(), native);
-  await h.setSessionPersistence(false, 'sdk-session');
-  assert.equal(native.size, 0);
-  await h.authStorage.setItem('sdk-session', 'tab-token');
-  await h.setPersistedSupabaseSession(session());
-  assert.equal(native.size, 0);
-  assert.equal(await h.authStorage.getItem('sdk-session'), 'tab-token');
-  const restarted = persistenceHarness(true, h.browserValues, new Map(), native);
-  assert.equal(await restarted.authStorage.getItem('sdk-session'), null);
+  await h.storage.setSessionPersistence(false);
+  await h.storage.saveTokens('temporary', 'refresh');
+  await h.storage.saveUser({ id: 'operator' });
+  await h.storage.clearAll();
+  assert.equal(await h.storage.getAccessToken(), null);
+  assert.equal(await h.storage.getUser(), null);
+  assert.equal(h.disk.size, 0);
 });

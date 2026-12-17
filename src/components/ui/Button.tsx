@@ -1,54 +1,112 @@
+import { AppText as Text } from '@/components/ui/AppText';
 import React from 'react';
-import { LoaderCircle } from 'lucide-react';
-import { cn } from '../../utils/cn';
+import { StyleSheet, ActivityIndicator, ViewStyle, TextStyle } from 'react-native';
+import * as Haptics from 'expo-haptics';
+import { Touchable } from './Touchable';
+import { useTheme } from '@/hooks/useTheme';
 
-interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
-    variant?: 'primary' | 'secondary' | 'danger' | 'ghost' | 'success';
-    size?: 'sm' | 'md' | 'lg' | 'icon';
-    isLoading?: boolean;
+export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger';
+
+export interface ButtonProps {
+  title: string;
+  variant?: ButtonVariant;
+  isLoading?: boolean;
+  disabled?: boolean;
+  onPress: () => void;
+  style?: ViewStyle;
+  textStyle?: TextStyle;
 }
 
 export const Button: React.FC<ButtonProps> = ({
-    children,
-    variant = 'primary',
-    size = 'md',
-    isLoading,
-    className = '',
-    ...props
+  title,
+  variant = 'primary',
+  isLoading = false,
+  disabled = false,
+  onPress,
+  style,
+  textStyle,
 }) => {
-    const baseStyles =
-        "inline-flex shrink-0 items-center justify-center gap-2 font-semibold leading-5 transition-colors duration-150 disabled:opacity-50 disabled:pointer-events-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-background";
+  const { theme } = useTheme();
 
-    const variants = {
-        primary:
-            "bg-primary text-on-primary hover:brightness-95 border border-transparent",
-        secondary:
-            "bg-surface text-foreground border border-border hover:bg-surface-alt",
-        danger: "bg-danger text-on-danger hover:brightness-95 border border-transparent",
-        success: "bg-success text-on-success hover:brightness-95 border border-transparent",
-        ghost: "shadow-none bg-transparent text-muted hover:text-foreground hover:bg-surface-elevated/80 border border-transparent",
-    };
+  const handlePress = () => {
+    if (disabled || isLoading) return;
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    onPress();
+  };
 
-    const sizes = {
-        sm: "min-h-8 px-3 py-1.5 text-xs rounded-md",
-        md: "min-h-9 px-3.5 py-2 text-xs rounded-lg",
-        lg: "min-h-11 px-5 py-2.5 text-sm rounded-lg",
-        icon: "h-10 w-10 p-2 rounded-lg shadow-none",
-    };
+  const getBackgroundColor = () => {
+    switch (variant) {
+      case 'primary': return theme.colors.primary;
+      case 'secondary': return theme.colors.surface;
+      case 'danger': return theme.colors.danger;
+      case 'ghost': return 'transparent';
+    }
+  };
 
-    return (
-        <button
-            {...props}
-            className={cn(baseStyles, variants[variant], sizes[size], 'glass-button', `glass-button-${variant}`, className)}
-            disabled={isLoading || props.disabled}
-            aria-busy={isLoading || undefined}
+  const getTextColor = () => {
+    switch (variant) {
+      case 'primary':
+      case 'danger':
+        return theme.colors.text.inverse;
+      case 'secondary':
+        return theme.colors.primary;
+      case 'ghost':
+        return theme.colors.text.primary;
+    }
+  };
+
+  const getBorderColor = () => {
+    if (variant === 'secondary') return theme.colors.border;
+    if (variant === 'ghost') return 'transparent';
+    return variant === 'danger' ? theme.colors.danger : theme.colors.primary;
+  };
+
+  return (
+    <Touchable
+      accessibilityRole="button"
+      accessibilityState={{ disabled: disabled || isLoading, busy: isLoading }}
+      onPress={handlePress}
+      disabled={disabled || isLoading}
+      style={[
+        styles.button,
+        {
+          backgroundColor: getBackgroundColor(),
+          borderColor: getBorderColor(),
+          borderWidth: variant === 'ghost' ? 0 : 1,
+          borderRadius: theme.radius.pill,
+          opacity: disabled ? 0.6 : 1,
+        },
+        style,
+      ]}
+    >
+      {isLoading ? (
+        <ActivityIndicator color={getTextColor()} />
+      ) : (
+        <Text
+          style={[
+            styles.text,
+            { color: getTextColor(), fontFamily: theme.typography.family.semiBold, fontSize: theme.typography.size.sm },
+            textStyle,
+          ]}
         >
-            {isLoading ? (
-                <div className="flex items-center gap-2">
-                    <LoaderCircle className="animate-spin h-4 w-4" aria-hidden />
-                    <span>Processing</span>
-                </div>
-            ) : children}
-        </button>
-    );
+          {title}
+        </Text>
+      )}
+    </Touchable>
+  );
 };
+
+const styles = StyleSheet.create({
+  button: {
+    minHeight: 48,
+    paddingVertical: 10,
+    overflow: 'hidden',
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 18,
+  },
+  text: {
+    textAlign: 'center',
+  },
+});

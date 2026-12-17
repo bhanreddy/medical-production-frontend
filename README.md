@@ -1,24 +1,90 @@
-# MedPOS web workspace
+# MedPOS for Android, iOS and Expo Web
 
-React 19, TypeScript and Vite frontend for the `../backend` API. Authentication uses Supabase; clinic and stock workflows require the API and its database.
+This Expo Router app is the shared frontend for web, Android and iOS. Edit the React Native screens here for all three targets. Installation, development, release exports and the default test suite run from this directory alone.
 
-## Local development
+## Run locally
 
-1. Run `npm ci` in this directory.
-2. Copy `.env.example` to `.env.local` and supply the project's public Supabase URL and anon/publishable key. Never place a service-role key in a `VITE_` variable.
-3. Start the backend on port 5001 using its `.env.example` configuration.
-4. Run `npm run dev` and open `http://127.0.0.1:8082`.
-
-The `/api` development proxy targets port 5001. `VITE_API_URL` overrides it. A bare API origin automatically gets `/api` appended. Production hosting must serve `index.html` for frontend deep links; `vercel.json` supplies that rewrite for Vercel. Set an absolute HTTPS API URL for Vercel builds.
-
-## Checks
+Use Node 20.19 or later, npm, and a development build for native testing. Android needs an SDK and a device or emulator. iOS needs macOS, Xcode and a device or simulator.
 
 ```sh
-npm run build
-npm test
-npm run lint
+npm ci
+cp .env.example .env
 ```
 
-The build checks TypeScript and produces split route bundles in `dist/`. Tests cover authentication recovery, API contracts, billing behavior, directory pagination, CSV safety and report completeness. Full lint still has existing violations and is a separate release task; a successful build does not mean it is lint-clean.
+Fill in the new file with development values. Keep an existing configured file if you already have one.
 
-See [the current QA report](../docs/qa/production-polish-2026-10-26/REPORT.md) for the route inventory, browser checks, remaining blockers and safe PostgreSQL test setup. Local validation does not certify hosted payment, operational stock integration or device printing.
+| Variable | Purpose |
+| --- | --- |
+| `EXPO_PUBLIC_API_URL` | Backend base URL such as `http://localhost:5001/api`. Web defaults to the same origin under `/api`. Android emulator requests to localhost use `10.0.2.2`. Use a reachable host on a physical device. |
+| `EXPO_PUBLIC_SUPABASE_URL` | Supabase project URL for authentication and password recovery. |
+| `EXPO_PUBLIC_SUPABASE_ANON_KEY` | Public anon key for the same project. Keep privileged keys out of the client. |
+
+Restart Metro when changing environment values. Start one target at a time.
+
+```sh
+npm run web
+npm run android
+npm run ios
+```
+
+Native dependencies include MMKV, camera, secure storage, local authentication and native printing. Rebuild the native development client after changing those dependencies or the Expo plugins. The app supports portrait and landscape orientations.
+
+## Routing and access
+
+- `app/` contains the route tree. `src/workspace/Shell.tsx` applies role checks, clinic switching and responsive navigation. Shared fields, tables, calendars, dialogs and animations live in `src/workspace/ui.tsx`.
+- The primary links are `/billing/new`, `/billing`, `/customers` and `/purchases/new`. Older links to `/pos`, `/sales`, `/patients` and `/purchases/add` redirect to those screens in order. Existing detail links remain available.
+- Super admins can open the administration area and enter or exit a clinic. Changing clinics clears the previous query cache and cart. The backend enforces access for each request.
+- Browser sessions use tab storage or persistent storage according to Remember me. On native builds, the PIN is stored per user in SecureStore. Test PIN and biometric unlock on a development build.
+- Configure the auth provider to allow the recovery URL generated for `/reset-password`. Native links use the `medical-pos` scheme. Payment callbacks use `/payment-return` or `/settings/billing`. A callback carries an order ID through login or unlock. Only successful backend verification confirms payment.
+- POS reports use UTC dates and UTC day boundaries on all three platforms. Billing continues to use the local business day. Batch creation sends MRP to the purchase API. Its schema has no separate selling price field.
+
+## Owner management and employee self-service
+
+Use a backend build containing commit `6584623` and migrations `031`, `032` and `033`. It must expose both `/api/owner/*` and `/api/employee/*`. Set `EXPO_PUBLIC_API_URL` to the API root ending in `/api`. Sign in through the existing authentication flow. The backend resolves the organization and checks permissions.
+
+- Owners can open **Owner workspace** in the POS sidebar or **Owner** on the phone dock. The overview is at `/owner`. On phones, **More** opens the full menu. **Medical POS** returns to the store.
+- Use **Businesses & branches → Manage → Select** to save a default branch. Filters on individual screens change the current view. The signed-in POS clinic stays the same.
+- Link an active employee record to the user's account for self-service. Receptionists and hospital-only staff open **My day** at `/employee`. Linked medical staff can use **My workspace** or **My day** from the POS. Existing POS accounts without an employee profile retain their store routes.
+- Assignment choices follow the backend role allowlist in `src/domain/ownerTypes.ts`. Version `6584623` rejects `INVENTORY_CLERK` and `SUPERVISOR` as medical assignment roles, so the forms omit them.
+- Owner screens and forms live in [src/workspace/owner](src/workspace/owner). Currency inputs accept rupees with up to two decimal places. Payroll requests use integer paise. Check-in and checkout use the server clock.
+
+### Data and release considerations
+
+- Dashboard payroll totals cover the current month across the organization. Pending leave counts are organization-wide. Branch filters apply to expenses and payroll liabilities. Cash collections are clinic-wide and cash salary payments are business-wide.
+- Hospital revenue and clinical counters are unavailable in this API version. Consolidated profit includes hospital expenses and medical revenue. When there are multiple medical businesses, select one for its revenue report. The unfiltered API repeats the combined figure for each medical business.
+- All 17 reports support JSON, CSV, XLSX and PDF. The server limits report sizes and includes only the first 200 returned rows in a report PDF. Payslips use separate PDF endpoints.
+- Alerts are internal. Automatic statutory calculations, outbound messaging, receptionist queues and doctor consultations are outside this API version. Employee password reset delivery depends on server configuration.
+
+## Verify a change
+
+```sh
+npm run test:all
+npm run build:web
+npm run build:all -- --output-dir dist-all
+```
+
+`npm run test:all` runs TypeScript, unit tests, the stored POS route check, an isolated Expo Web export and desktop and phone browser checks for the POS, Owner and employee screens. Use `npm run test:owner` to repeat the last two runs against that fixture export. Rebuild it after edits with `node scripts/build-comparison.cjs --expo-only`. The export under `.expo/paired/expo` uses synthetic settings. Keep it out of deployments.
+
+The browser suite uses Playwright Core and an installed Chrome browser. Set `CHROME_CHANNEL` to another installed Playwright channel if needed. It serves the exported site on loopback, intercepts API calls with synthetic records, and checks routing, role redirects, several viewport sizes and selected workflows. `QA_LOGIN=1` exercises the sign-in form against a mocked Supabase token endpoint. Use fixture values for the export when running this option. Add `QA_PHONE=1` to run the full route list with a 390 px touch viewport. `QA_SHOTS=/tmp/medpos-shots` saves screenshots. For focused checks, set `QA_PATHS=/dashboard,/inventory` and optionally `QA_ACTIONS=1`.
+
+For isolated Android testing, use a clean copy with only these entries in its `.env` and no inherited Expo environment overrides.
+
+```dotenv
+EXPO_PUBLIC_API_URL=http://10.0.2.2:8196/api
+EXPO_PUBLIC_SUPABASE_URL=http://10.0.2.2:8196
+EXPO_PUBLIC_SUPABASE_ANON_KEY=fixture
+```
+
+Run `node scripts/fixtures.cjs` on the host and start fresh Metro and Android processes in that copy. Use `qa@example.test` and a dummy password. Look for requests to `/auth/v1/token` and `/auth/me` in the fixture terminal. The fixture serves a small, in-memory dataset. It does not simulate durable storage or a payment provider.
+
+## Optional legacy comparison
+
+`npm run test:comparison` compares the original POS routes with an archived Vite checkout. Set `WEB_REFERENCE` to that checkout's path after installing its dependencies. The Owner and employee routes live only in this Expo app.
+
+## Release checks
+
+Vercel builds the Expo web export with `npm run build:web` and serves `dist/`. Set `EXPO_PUBLIC_API_URL`, `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_ANON_KEY` in the hosting environment before building. Verify hard refreshes on nested clinic, admin, owner and employee URLs. Native bundle exports check JavaScript packaging. Build and run each native client before release.
+
+Compare seeded records at phone, tablet and desktop widths. Test owner and employee accounts separately. Check dark mode, reduced motion, keyboard and touch input. Test a real barcode, biometric prompt, password reset link, printer and payment sandbox on the intended devices. Route checks and mocked requests cannot establish pixel equality or end-to-end provider behavior.
+
+Private — All rights reserved.

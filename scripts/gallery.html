@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" /><title>MedPOS screen comparisons</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <style>
+    body {
+      margin: 0;
+      color: #15223c;
+      background: #f4f7fc;
+      font: 14px system-ui;
+    }
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 1;
+      background: white;
+      padding: 14px;
+      border-bottom: 1px solid #dce2f0;
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+    select,
+    button {
+      font: inherit;
+      padding: 8px;
+      color: inherit;
+      background: white;
+      border: 1px solid #ced7ee;
+      border-radius: 8px;
+    }
+    button {
+      cursor: pointer;
+    }
+    button:hover,
+    button[aria-pressed='true'] {
+      color: white;
+      background: #2457e6;
+    }
+    main {
+      margin: auto;
+      display: flex;
+      gap: 16px;
+      justify-content: center;
+      padding: 14px;
+    }
+    main > div {
+      min-width: 0;
+      flex: 1;
+      max-width: var(--size);
+    }
+    img {
+      width: 100%;
+      display: block;
+      border-radius: 8px;
+      margin-top: 8px;
+    }
+    #delta {
+      max-width: var(--size);
+      align-self: flex-start;
+    }
+    main.zoom #delta {
+      width: var(--size);
+      flex-shrink: 0;
+    }
+    [hidden] {
+      display: none !important;
+    }
+    details {
+      padding: 12px 16px;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    main.zoom {
+      justify-content: start;
+    }
+    main.zoom > div {
+      flex: none;
+      width: var(--size);
+    }
+    @media (max-width: 700px) {
+      main {
+        flex-direction: column;
+        align-items: center;
+      }
+      header {
+        position: static;
+      }
+    }
+  </style>
+  <header>
+    <strong>MedPOS</strong><button id="prev" aria-label="Previous screen">←</button
+    ><select id="path" aria-label="Route"></select
+    ><button id="next" aria-label="Next screen">→</button
+    ><select id="width" aria-label="Viewport"></select
+    ><select id="theme" aria-label="Theme"></select
+    ><button id="zoom">Actual size</button><button id="diff">Pixel differences</button
+    ><span id="metric"></span>
+  </header>
+  <main>
+    <div>Web reference<img alt="Web reference" /></div>
+    <div>Expo Web<img alt="Expo Web" /></div>
+    <img id="delta" alt="Pixels with a difference above the threshold appear in pink" hidden />
+  </main>
+  <details>
+    <summary>Visible text, controls, API calls and errors</summary>
+    <pre></pre>
+  </details>
+  <script type="application/json" id="data">
+    /*DATA*/
+  </script>
+  <script>
+    const rows = JSON.parse(document.getElementById('data').textContent);
+    const $ = (s) => document.querySelector(s),
+      main = $('main'),
+      delta = $('#delta'),
+      images = [...document.querySelectorAll('main>div img')];
+    for (const key of ['path', 'width', 'theme']) {
+      const el = $('#' + key);
+      const vals = [...new Set(rows.map((r) => r[key === 'path' ? 'route' : key]))].sort((a, b) =>
+        key === 'width' ? b - a : String(a).localeCompare(String(b)),
+      );
+      for (const val of vals) el.add(new Option(String(val) + (key === 'width' ? ' px' : ''), val));
+      el.onchange = render;
+    }
+    for (const [id, value] of [
+      ['path', '/dashboard'],
+      ['theme', 'light'],
+    ])
+      if ([...$('#' + id).options].some((o) => o.value === value)) $('#' + id).value = value;
+    function shift(dir) {
+      const el = $('#path');
+      el.selectedIndex = (el.selectedIndex + dir + el.length) % el.length;
+      render();
+    }
+    $('#next').onclick = () => shift(1);
+    $('#prev').onclick = () => shift(-1);
+    $('#zoom').onclick = (e) => e.target.setAttribute('aria-pressed', main.classList.toggle('zoom'));
+    $('#diff').onclick = (e) => {
+      delta.hidden = !delta.hidden;
+      for (const img of images) img.parentNode.hidden = !delta.hidden;
+      e.target.setAttribute('aria-pressed', !delta.hidden);
+    };
+    function render() {
+      const row = rows.find(
+        (r) =>
+          r.route === $('#path').value &&
+          r.width === Number($('#width').value) &&
+          r.theme === $('#theme').value,
+      );
+      $('#metric').textContent = '';
+      if (!row) {
+        main.hidden = true;
+        $('pre').textContent = 'Capture unavailable';
+        return;
+      }
+      main.hidden = false;
+      main.style.setProperty('--size', row.width + 'px');
+      $('pre').textContent = JSON.stringify(row.result, null, 2);
+      images.forEach((img, i) => {
+        img.src = row.result[i].file;
+      });
+      delta.src = row.diff.file;
+      $('#metric').textContent =
+        ((100 * row.diff.changed) / row.diff.total).toFixed(1) + '% changed pixels (channel delta > 24)';
+    }
+    render();
+  </script>
+</html>

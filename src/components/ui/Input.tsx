@@ -1,68 +1,86 @@
-import React, { forwardRef, useId } from "react";
-import { CircleAlert, Search } from 'lucide-react';
-import { cn } from '../../utils/cn';
+import { AppText as Text } from '@/components/ui/AppText';
+import React, { useState } from 'react';
+import { View, TextInput, StyleSheet, TextInputProps } from 'react-native';
+import { LiquidPanel } from '@/components/glass/LiquidGlass';
+import { useTheme } from '@/hooks/useTheme';
 
-interface InputProps extends React.InputHTMLAttributes<HTMLInputElement> {
-  label?: string;
+export interface InputProps extends TextInputProps {
+  label: string;
   error?: string;
-  icon?: string;
-  containerClassName?: string;
+  icon?: React.ReactNode;
 }
 
-export const Input = forwardRef<HTMLInputElement, InputProps>(
-  (
-    { label, error, icon, containerClassName = "", className = "", ...props },
-    ref,
-  ) => {
-    const generatedId = useId();
-    const inputId = props.id || generatedId;
-    const errorId = `${inputId}-error`;
-    return (
-      <div className={`w-full flex flex-col gap-2 ${containerClassName}`}>
-        {label && (
-          <label
-            htmlFor={inputId}
-            className="text-xs font-semibold text-foreground"
-          >
-            {label}
-          </label>
-        )}
-        <div className="relative group">
-          {icon && (
-            <span className="absolute left-4 top-1/2 -translate-y-1/2 text-muted group-focus-within:text-primary transition-colors">
-              {icon === "🔍" ? <Search size={16} aria-hidden /> : icon}
-            </span>
-          )}
-          <input
-            ref={ref}
-            id={inputId}
-            aria-invalid={error ? true : undefined}
-            aria-describedby={error ? errorId : props["aria-describedby"]}
-            {...props}
-            className={cn("glass-input w-full min-h-10 bg-surface border border-border text-foreground px-3 py-2.5 rounded-lg text-sm placeholder:text-muted/75 transition-colors focus:border-primary focus:ring-2 focus:ring-focus/15 focus:outline-none disabled:opacity-50",
-              icon && "pl-11", error && "border-danger ring-danger/20 pr-10", className)}
-          />
-          {error && (
-            <div
-              className="absolute right-4 top-1/2 -translate-y-1/2 text-danger text-xl"
-              title={error}
-            >
-              <CircleAlert size={17} aria-hidden />
-            </div>
-          )}
-        </div>
-        {error && (
-          <span
-            id={errorId}
-            role="alert"
-            className="text-xs font-medium text-danger"
-          >
-            {error}
-          </span>
-        )}
-      </div>
-    );
-  },
-);
+export const Input: React.FC<InputProps> = ({ label, error, icon, style, ...props }) => {
+  const { theme, isDark } = useTheme();
+  const [isFocused, setIsFocused] = useState(false);
 
-Input.displayName = "Input";
+  return (
+    <View style={styles.container}>
+      {/* Basic label instead of floating for MVP, can upgrade to floating via Reanimated later */}
+      <Text style={[styles.label, { color: isFocused ? theme.colors.primary : theme.colors.text.secondary }]}>
+        {label}
+      </Text>
+      <LiquidPanel
+        dark={isDark}
+        style={[
+          styles.inputContainer,
+          {
+            borderColor: error ? theme.colors.danger : isFocused ? theme.colors.primary : theme.colors.border,
+            borderRadius: theme.radius.input,
+          },
+          style,
+        ]}
+      >
+        {icon && <View style={styles.iconContainer}>{icon}</View>}
+        <TextInput
+          {...props}
+          accessibilityLabel={props.accessibilityLabel ?? label}
+          style={[
+            styles.input,
+            { color: theme.colors.text.primary, fontFamily: theme.typography.family.regular, fontSize: theme.typography.size.base },
+          ]}
+          placeholderTextColor={theme.colors.text.secondary}
+          onFocus={(e) => {
+            setIsFocused(true);
+            props.onFocus?.(e);
+          }}
+          onBlur={(e) => {
+            setIsFocused(false);
+            props.onBlur?.(e);
+          }}
+        />
+      </LiquidPanel>
+      {error && <Text style={[styles.error, { color: theme.colors.danger }]}>{error}</Text>}
+    </View>
+  );
+};
+
+const styles = StyleSheet.create({
+  container: {
+    marginBottom: 16,
+  },
+  label: {
+    marginBottom: 6,
+    fontSize: 13,
+    fontWeight: '500',
+  },
+  inputContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: 1,
+    minHeight: 48,
+    paddingHorizontal: 12,
+  },
+  input: {
+    flex: 1,
+    minHeight: 48,
+    paddingVertical: 12,
+  },
+  iconContainer: {
+    marginRight: 8,
+  },
+  error: {
+    marginTop: 4,
+    fontSize: 11,
+  },
+});

@@ -1,70 +1,44 @@
 import { useCallback, useEffect, useState } from 'react';
-import api from '../lib/api';
-import { fetchClinicProfile, clearClinicProfileCache } from '../services/clinicProfileCache';
+import { apiClient } from '@/api/client';
+import { store } from '@/utils/storage';
 
-const UPI_STORAGE_KEY = 'medpos_upi_id';
-export const UPI_ID_CHANGED_EVENT = 'medpos:upi-id-changed';
+const UPI_STORAGE_KEY = 'upi_vpa';
 
-/**
- * Merchant UPI VPA — persisted on clinic profile (server) with localStorage cache.
- */
+/** Merchant UPI VPA from clinic profile (`/clinics/me`), cached in MMKV. */
 export function useUpiId() {
-    const [upiId, setUpiId] = useState('');
-    const [isLoading, setIsLoading] = useState(true);
+  const [upiId, setUpiId] = useState('');
+  const [isLoading, setIsLoading] = useState(true);
 
-    const applyUpi = useCallback((id: string) => {
-        setUpiId(id);
-        try {
-            if (id) localStorage.setItem(UPI_STORAGE_KEY, id);
-            else localStorage.removeItem(UPI_STORAGE_KEY);
-        } catch (e) {
-            console.error('localStorage unavailable', e);
-        }
-    }, []);
+  const applyUpi = useCallback((id: string) => {
+    setUpiId(id);
+    if (id) store.set(UPI_STORAGE_KEY, id);
+    else store.delete(UPI_STORAGE_KEY);
+  }, []);
 
-    const loadUpi = useCallback(async () => {
-        try {
-            const profile = await fetchClinicProfile();
-            const vpa = String(profile?.upi_vpa ?? '').trim();
-            if (vpa) {
-                applyUpi(vpa);
-                return;
-            }
-        } catch (e) {
-            console.warn('[useUpiId] clinic fetch failed, using local cache', e);
-        }
-        try {
-            const saved = localStorage.getItem(UPI_STORAGE_KEY);
-            if (saved) applyUpi(saved);
-        } catch (e) {
-            console.error('localStorage unavailable', e);
-        }
-    }, [applyUpi]);
+  const loadUpi = useCallback(async () => {
+    try {
+      const res = await apiClient.get('/clinics/me');
+      const vpa = String(res.data?.data?.upi_vpa ?? '').trim();
+      if (vpa) {
+        applyUpi(vpa);
+        return;
+      }
+    } catch {
+      /* use cache */
+    }
+    const cached = store.getString(UPI_STORAGE_KEY);
+    if (cached) applyUpi(cached);
+  }, [applyUpi]);
 
-    useEffect(() => {
-        let mounted = true;
-        (async () => {
-            await loadUpi();
-            if (mounted) setIsLoading(false);
-        })();
-        const onChanged = (e: Event) => {
-            const detail = (e as CustomEvent<string>).detail;
-            if (typeof detail === 'string') applyUpi(detail);
-        };
-        window.addEventListener(UPI_ID_CHANGED_EVENT, onChanged);
-        return () => {
-            mounted = false;
-            window.removeEventListener(UPI_ID_CHANGED_EVENT, onChanged);
-        };
-    }, [applyUpi, loadUpi]);
-
-    const saveUpiId = async (id: string) => {
-        const trimmed = id.trim();
-        await api.put('/clinics/me', { upi_vpa: trimmed });
-        clearClinicProfileCache();
-        applyUpi(trimmed);
-        window.dispatchEvent(new CustomEvent(UPI_ID_CHANGED_EVENT, { detail: trimmed }));
+  useEffect(() => {
+    let mounted = true;
+    void loadUpi().finally(() => {
+      if (mounted) setIsLoading(false);
+    });
+    return () => {
+      mounted = false;
     };
+  }, [loadUpi]);
 
-    return { upiId, saveUpiId, isLoading, reloadUpiId: loadUpi };
-};
+  return { upiId, isLoading, reloadUpiId: loadUpi };
+}

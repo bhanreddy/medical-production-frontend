@@ -1,0 +1,274 @@
+import { apiClient } from './client';
+import type { ApiPagination } from './client';
+
+export type { ApiPagination };
+
+/* ─── Types ─────────────────────────────────────────── */
+
+export interface SaleItem {
+  medicineId: string;
+  batchId: string;
+  medicineName: string;
+  quantity: number;
+  mrp: number;
+  discount: number;
+  gstRate: number;
+  total: number;
+}
+
+export interface Sale {
+  id: string;
+  invoiceNumber: string;
+  customerId: string | null;
+  customerName: string;
+  items: SaleItem[];
+  subtotal: number;
+  discount: number;
+  gstTotal: number;
+  grandTotal: number;
+  paymentMode: string;
+  paymentStatus: string;
+  createdAt: string;
+}
+
+export interface PaginatedSales {
+  data: Sale[];
+  pagination: ApiPagination;
+}
+
+interface SalesParams {
+  page?: number;
+  limit?: number;
+  from?: string;
+  to?: string;
+  payment_status?: string;
+  medicine_id?: string;
+}
+
+/** Matches Medical POS Backend createSaleSchema (sale.schema.ts) — wire format only (snake_case). */
+export interface CreateSaleBody {
+  price_includes_tax?: boolean;
+  customer_id?: string | null;
+  discount: number;
+  payment_mode: 'cash' | 'upi' | 'card' | 'credit';
+  payment_status: 'paid' | 'partial' | 'credit';
+  paid_amount: number;
+  items: Array<{
+    medicine_id: string;
+    batch_id: string;
+    quantity: number;
+    mrp: number;
+    discount_pct: number;
+    gst_rate: number;
+  }>;
+}
+
+interface CreateReturnBody {
+  saleId: string;
+  items: Array<{
+    saleItemId: string;
+    quantity: number;
+    reason: string;
+  }>;
+}
+
+interface InvoiceData {
+  url: string;
+  html: string;
+}
+
+const ALLOWED_GST_RATES = [0, 5, 12, 18, 28] as const;
+type AllowedGstRate = (typeof ALLOWED_GST_RATES)[number];
+
+/** The server rounds the gross and discount separately to the nearest paise. */
+export function saleLinePaise(item: CreateSaleBody['items'][number]) {
+  const gross = Math.round((item.quantity * item.mrp + Number.EPSILON) * 100);
+  const discount = Math.round((((gross / 100) * (item.discount_pct ?? 0)) / 100 + Number.EPSILON) * 100);
+  return gross - discount;
+}
+export function invoiceTotals(rows: Record<string, any>[]) {
+  let billed = 0,
+    received = 0,
+    pending = 0;
+  for (const r of rows) {
+    const sign = r.is_return ? -1 : 1;
+    const amount = Number(r.final_amount ?? r.net_amount ?? 0);
+    const paid = Number(r.paid_amount ?? ((r.payment_status ?? 'paid') === 'paid' ? amount : 0));
+    billed += sign * amount;
+    received += sign * paid;
+    if (!r.is_return) pending += Number(r.balance_due ?? Math.max(0, amount - paid));
+  }
+  return { billed, received, pending };
+}
+/** Build POST /sales body — mirrors web `BillingService.finalizeSale` + backend `createSaleSchema`. */
+export function buildCreateSalePayload(body: CreateSaleBody): CreateSaleBody {
+  let subtotal = 0;
+  if (!body.items.length) throw Error('Add a medicine to the invoice.');
+  const items = body.items.map((item) => {
+    const { quantity: qty, mrp, discount_pct = 0, gst_rate } = item;
+    if (
+      !item.medicine_id ||
+      !item.batch_id ||
+      !Number.isInteger(qty) ||
+      qty <= 0 ||
+      !Number.isFinite(mrp) ||
+      mrp <= 0 ||
+      !Number.isFinite(discount_pct) ||
+      discount_pct < 0 ||
+      discount_pct > 100 ||
+      !ALLOWED_GST_RATES.includes(gst_rate as AllowedGstRate)
+    )
+      throw Error('Invalid sale line');
+    subtotal += saleLinePaise(item);
+    return {
+      medicine_id: String(item.medicine_id),
+      batch_id: String(item.batch_id),
+      quantity: qty,
+      mrp,
+      discount_pct,
+      gst_rate,
+    };
+  });
+
+  const discount = Number(body.discount ?? 0);
+  if (
+    !Number.isFinite(discount) ||
+    discount < 0 ||
+    !Number.isFinite(body.paid_amount) ||
+    body.paid_amount < 0
+  )
+    throw Error('Invalid payment or discount');
+  const net_amount = Math.max(0, subtotal - Math.round(discount * 100)) / 100;
+
+  let paid_amount = Number(body.paid_amount);
+  let payment_status = body.payment_status;
+  if (body.payment_mode === 'credit') {
+    paid_amount = Math.min(net_amount, Math.max(0, Number(body.paid_amount) || 0));
+    payment_status = 'credit';
+  } else if (payment_status === 'paid') {
+    paid_amount = net_amount;
+  }
+
+  return {
+    price_includes_tax: true,
+    customer_id: body.customer_id || null,
+    discount,
+    payment_mode: body.payment_mode,
+    payment_status,
+    paid_amount,
+    items,
+  };
+}
+
+function extractApiErrorMessage(error: unknown): string {
+  if (error && typeof error === 'object' && 'response' in error) {
+    const data = (error as { response?: { data?: unknown } }).response?.data;
+    if (data && typeof data === 'object') {
+      const d = data as Record<string, unknown>;
+      if (typeof d.message === 'string') return d.message;
+      if (typeof d.error === 'string') return d.error;
+      if (
+        d.error &&
+        typeof d.error === 'object' &&
+        typeof (d.error as { message?: string }).message === 'string'
+      ) {
+        return (d.error as { message: string }).message;
+      }
+    }
+  }
+  if (error instanceof Error) return error.message;
+  return 'Failed to create sale';
+}
+
+/* ─── Helpers ───────────────────────────────────────── */
+
+function normalizeSaleRow(raw: Record<string, any>): Sale {
+  const items: SaleItem[] = (raw.items ?? []).map((i: Record<string, any>) => ({
+    medicineId: String(i.medicine_id ?? ''),
+    batchId: String(i.batch_id ?? ''),
+    medicineName: String(i.medicine_name ?? i.medicineName ?? ''),
+    quantity: Number(i.quantity ?? 0),
+    mrp: Number(i.mrp ?? 0),
+    discount: Number(i.discount_pct ?? i.discount ?? 0),
+    gstRate: Number(i.gst_rate ?? i.gstRate ?? 0),
+    total: Number(i.total ?? 0),
+  }));
+
+  return {
+    id: String(raw.id ?? ''),
+    invoiceNumber: String(raw.invoice_number ?? raw.invoiceNumber ?? ''),
+    customerId: raw.customer_id ? String(raw.customer_id) : null,
+    customerName: String(raw.customer_name ?? raw.customerName ?? ''),
+    items,
+    subtotal: Number(raw.subtotal ?? 0),
+    discount: Number(raw.discount ?? 0),
+    gstTotal: Number(raw.gst_amount ?? raw.gstTotal ?? 0),
+    grandTotal: Number(raw.net_amount ?? raw.grandTotal ?? 0),
+    paymentMode: String(raw.payment_mode ?? raw.paymentMode ?? 'cash'),
+    paymentStatus: String(raw.payment_status ?? raw.paymentStatus ?? 'paid'),
+    createdAt: String(raw.created_at ?? raw.createdAt ?? ''),
+  };
+}
+
+/* ─── API — All reads from remote ────────────────────── */
+
+export const salesApi = {
+  /**
+   * Fetch sales from the remote backend API.
+   */
+  getSales: async (params?: SalesParams): Promise<PaginatedSales> => {
+    const res = await apiClient.get('/sales', { params });
+    const raw = res.data;
+
+    return {
+      data: (raw.data ?? []).map((r: Record<string, any>) => normalizeSaleRow(r)),
+      pagination: raw.pagination ?? { page: 1, limit: 20, total: 0, totalPages: 0 },
+    };
+  },
+
+  /**
+   * Fetch a single sale from the remote backend API.
+   */
+  getSale: async (id: string): Promise<Sale> => {
+    const res = await apiClient.get(`/sales/${id}`);
+    return normalizeSaleRow(res.data.data ?? res.data);
+  },
+
+  /**
+   * Create a sale via POST /sales (same contract as web BillingService.finalizeSale).
+   */
+  createSale: async (body: CreateSaleBody): Promise<{ success: boolean; localId: string }> => {
+    try {
+      const payload = buildCreateSalePayload(body);
+      const res = await apiClient.post('/sales', payload, { 'axios-retry': { retries: 0 } });
+      const sale = res.data?.data ?? res.data;
+      const localId = String(sale?._local_id ?? sale?.id ?? '');
+      if (!localId) {
+        throw new Error('Sale created but no id returned');
+      }
+      return { success: true, localId };
+    } catch (error) {
+      throw new Error(extractApiErrorMessage(error));
+    }
+  },
+
+  createReturn: async (_body: CreateReturnBody): Promise<{ returnId: string }> => {
+    const { data } = await apiClient.post('/sales/returns', {
+      original_sale_id: _body.saleId,
+      items: _body.items.map((i) => ({ sale_item_id: i.saleItemId, quantity: i.quantity, reason: i.reason })),
+    });
+    return { returnId: data.data?._local_id || data.data?.id || data.id };
+  },
+
+  /**
+   * Fetch invoice data from the remote backend API.
+   */
+  getInvoice: async (id: string): Promise<InvoiceData> => {
+    const res = await apiClient.get(`/sales/${id}/invoice`);
+    const raw = res.data?.data ?? res.data;
+    return {
+      url: String(raw?.url ?? ''),
+      html: String(raw?.html ?? ''),
+    };
+  },
+} as const;
