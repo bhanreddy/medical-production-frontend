@@ -10,7 +10,7 @@
     "test:auth": "node --test tests/auth-session.test.cjs",
     "test:ui": "node --test tests/mobile-layout.test.cjs",
     "build": "npm run build:web",
-    "build:web": "expo export --clear --platform web",
+    "build:web": "node scripts/build-web.cjs",
     "build:all": "expo export --clear --platform all",
     "typecheck": "tsc --noEmit",
     "test": "node --test tests/*.test.cjs",

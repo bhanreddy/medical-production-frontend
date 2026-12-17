@@ -83,7 +83,7 @@ Run `node scripts/fixtures.cjs` on the host and start fresh Metro and Android pr
 
 ## Release checks
 
-Vercel builds the Expo web export with `npm run build:web` and serves `dist/`. Set `EXPO_PUBLIC_API_URL`, `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_ANON_KEY` in the hosting environment before building. Verify hard refreshes on nested clinic, admin, owner and employee URLs. Native bundle exports check JavaScript packaging. Build and run each native client before release.
+Cloudflare Workers runs `npm run build` and serves `dist/` with Expo Router handling page routes. Vercel runs `npm run build:web` and serves the same output. Set `EXPO_PUBLIC_API_URL`, `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_ANON_KEY` before building. Existing deployments can supply `VITE_API_URL`, `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` as fallbacks. Verify hard refreshes on nested clinic, admin, owner and employee URLs. Native bundle exports check JavaScript packaging. Build and run each native client before release.
 
 Compare seeded records at phone, tablet and desktop widths. Test owner and employee accounts separately. Check dark mode, reduced motion, keyboard and touch input. Test a real barcode, biometric prompt, password reset link, printer and payment sandbox on the intended devices. Route checks and mocked requests cannot establish pixel equality or end-to-end provider behavior.
 
