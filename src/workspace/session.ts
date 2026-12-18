@@ -51,7 +51,7 @@ export function paymentDestination(value?: string) {
   };
 }
 export function home() {
-  if (useAuthStore.getState().user?.role === 'RECEPTIONIST') return '/employee';
+  if (useAuthStore.getState().user?.role === 'RECEPTIONIST') return '/hospital';
   return useAuthStore.getState().user?.role === 'SUPER_ADMIN' && !useView.getState().id
     ? '/admin/dashboard'
     : '/dashboard';

@@ -20,6 +20,7 @@ import {
   Award,
   AlertTriangle,
   CalendarClock,
+  Clock3,
   Settings,
   Upload,
   Store,
@@ -47,6 +48,8 @@ import {
   ownerLink,
   staffLink,
   posLink,
+  receptionLink,
+  hospitalReceptionNav,
   type Nav,
   type Groups,
 } from './owner/navigation';
@@ -164,7 +167,9 @@ export default function Shell() {
   if (!view.id && role === 'SUPER_ADMIN' && path === '/dashboard')
     return <Redirect href="/admin/dashboard" />;
   const owner = role === 'OWNER' || (role === 'SUPER_ADMIN' && !!view.id);
+  const reception = path.startsWith('/hospital');
   if (path.startsWith('/owner') && !owner) return <Redirect href="/403" />;
+  if (reception && !owner && role !== 'RECEPTIONIST') return <Redirect href="/403" />;
   if (!owner && !admin && role !== 'SUPER_ADMIN') return <EmployeeGate />;
   if (path.startsWith('/employee')) return <Redirect href="/403" />;
   return <Workspace admin={admin} owner={owner} />;
@@ -175,18 +180,22 @@ function EmployeeGate() {
     role = useAuthStore((s) => s.user?.role);
   const profile = useResource('/employee/profile');
   const self = path.startsWith('/employee');
+  const reception = path.startsWith('/hospital');
   const medical = canUseMedical(role, profile.data?.employee, profile.error);
+  const canReception = role === 'RECEPTIONIST';
   if (!self && profile.isPending)
     return (
       <SafeAreaView>
         <T>Checking workspace access…</T>
       </SafeAreaView>
     );
-  if (!self && !medical) return <Redirect href="/employee" />;
+  if (canReception && !self && !reception) return <Redirect href="/hospital" />;
+  if (!canReception && !self && !medical) return <Redirect href="/employee" />;
   return (
     <Workspace
       admin={false}
       medical={medical && !!profile.data?.employee}
+      canReception={canReception}
       employeeName={profile.data?.assigned_business?.name}
     />
   );
@@ -199,11 +208,13 @@ function Workspace({
   admin,
   owner,
   medical,
+  canReception,
   employeeName,
 }: {
   admin: boolean;
   owner?: boolean;
   medical?: boolean;
+  canReception?: boolean;
   employeeName?: string;
 }) {
   const { c, dark, phone, small, wide, muted, subtle } = useSpace(),
@@ -229,23 +240,35 @@ function Workspace({
   const compact = !wide || pref === 'true',
     ok = (p: string) => !ownerOnly.includes(p) || ['SUPER_ADMIN', 'OWNER'].includes(user?.role || '');
   const managing = path.startsWith('/owner'),
+    reception = path.startsWith('/hospital'),
     self = path.startsWith('/employee');
-  const storeView = !admin && !managing && !self;
-  const homePath = admin ? '/admin/dashboard' : managing ? '/owner' : self ? '/employee' : '/dashboard';
-  let workspaceLink: Nav | undefined;
-  if (managing || (self && medical)) workspaceLink = posLink;
-  else if (storeView && owner) workspaceLink = ownerLink;
-  else if (storeView && medical) workspaceLink = staffLink;
+  const storeView = !admin && !managing && !reception && !self;
+  const homePath = admin ? '/admin/dashboard' : managing ? '/owner' : reception ? '/hospital' : self ? '/employee' : '/dashboard';
+  const workspaceLinks: Nav[] = [];
+  if (owner) {
+    if (managing) workspaceLinks.push(posLink, receptionLink);
+    else if (reception) workspaceLinks.push(ownerLink, posLink);
+    else if (storeView) workspaceLinks.push(ownerLink, receptionLink);
+  } else if (reception && canReception) {
+    workspaceLinks.push(staffLink);
+  } else if (self) {
+    if (medical) workspaceLinks.push(posLink);
+    if (canReception) workspaceLinks.push(receptionLink);
+  } else if (storeView && medical) {
+    workspaceLinks.push(staffLink);
+  }
   const groups: Groups = admin
     ? adminNav
     : managing
       ? management
-      : self
-        ? selfService
-        : sections.map(([title, links]) => [title, links.filter((item) => ok(item[1]))]);
+      : reception
+        ? hospitalReceptionNav
+        : self
+          ? selfService
+          : sections.map(([title, links]) => [title, links.filter((item) => ok(item[1]))]);
   const pages = groups.flatMap((g) => g[1]);
   const items = [
-    ...(workspaceLink ? [workspaceLink] : []),
+    ...workspaceLinks,
     ...pages,
     ...(storeView ? shortcuts.filter((item) => ok(item[1])) : []),
   ];
@@ -259,11 +282,13 @@ function Workspace({
   const profile = useGet('/clinics/me', undefined, storeView);
   const shop = managing
     ? 'Owner workspace'
-    : self
-      ? employeeName || 'My workspace'
-      : admin
-        ? 'Nexsyrus'
-        : profile.data?.name || view.name || 'Medical shop';
+    : reception
+      ? employeeName || 'Hospital Reception'
+      : self
+        ? employeeName || 'My workspace'
+        : admin
+          ? 'Nexsyrus'
+          : profile.data?.name || view.name || 'Medical shop';
   const alerts = useQuery({
     queryKey: ['clinic-header-alerts'],
     queryFn: InventoryAlertService.getCounts,
@@ -371,7 +396,7 @@ function Workspace({
       subtitle={admin ? 'Super admin' : storeView ? 'Nexsyrus POS' : 'Nexsyrus'}
       userName={user?.name || user?.email}
       groups={groups}
-      workspaceLink={workspaceLink}
+      workspaceLinks={workspaceLinks}
       selected={selectedPage?.[1]}
       compact={!drawer && compact}
       drawer={drawer}
@@ -424,9 +449,19 @@ function Workspace({
           ['Staff', '/owner/employees', Users],
           ['Payroll', '/owner/payroll', Wallet],
         ]
-      : self
-        ? selfService[0][1].slice(0, 3)
-        : [
+      : reception
+        ? [
+            ['Overview', '/hospital', LayoutDashboard],
+            ['Queue', '/hospital/queue', Clock3],
+            ['Patients', '/hospital/patients', Users],
+            ...(canReception ? [['My day', '/employee', staffLink[2]] as Nav] : [['Owner', '/owner', ownerLink[2]] as Nav]),
+          ]
+        : self
+          ? [
+              ...selfService[0][1].slice(0, 3),
+              ...(canReception ? [['Reception', '/hospital', receptionLink[2]] as Nav] : []),
+            ]
+          : [
             ['Home', '/dashboard', LayoutDashboard],
             ['Stock', '/inventory', PackageSearch],
             ['Sales', '/billing', Receipt],

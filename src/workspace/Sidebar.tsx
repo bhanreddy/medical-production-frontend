@@ -95,7 +95,7 @@ type SidebarProps = {
   logo?: string;
   userName?: string;
   groups: Groups;
-  workspaceLink?: Nav;
+  workspaceLinks?: Nav[];
   selected?: string;
   compact: boolean;
   drawer: boolean;
@@ -111,7 +111,7 @@ export function Sidebar({
   logo,
   userName,
   groups,
-  workspaceLink,
+  workspaceLinks,
   selected,
   compact,
   homePath,
@@ -193,9 +193,11 @@ export function Sidebar({
           <Toggle size={19} color={muted} />
         </Interaction>
       </View>
-      {workspaceLink && (
+      {workspaceLinks && workspaceLinks.length > 0 && (
         <View style={compact ? styles.railSwitch : styles.switcher}>
-          <NavigationItem item={workspaceLink} compact={compact} onPress={dismiss} switcher />
+          {workspaceLinks.map((wl) => (
+            <NavigationItem key={wl[1]} item={wl} compact={compact} onPress={dismiss} switcher />
+          ))}
         </View>
       )}
       <ScrollView
@@ -339,8 +341,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
   },
-  switcher: { paddingHorizontal: spacing.md, paddingTop: spacing.md },
-  railSwitch: { paddingHorizontal: spacing.xs, paddingTop: spacing.sm },
+  switcher: { paddingHorizontal: spacing.md, paddingTop: spacing.md, gap: spacing.xs },
+  railSwitch: { paddingHorizontal: spacing.xs, paddingTop: spacing.sm, gap: spacing.xs },
   content: { padding: spacing.md },
   railContent: { paddingHorizontal: spacing.xs, paddingVertical: spacing.sm, gap: spacing.xs },
   section: { gap: 2 },

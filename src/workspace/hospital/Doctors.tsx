@@ -1,0 +1,112 @@
+import React, { useState } from 'react';
+import { Act, Badge, Dialog, Field, Line, Page, Status, T, grow } from '../ui';
+import { type Row } from '../data';
+import { Records } from '../owner/Display';
+import { amount } from '../owner/model';
+import { HospitalScope, todayIso, useHospitalQuery, type HospitalScopeValue } from './shared';
+
+export function HospitalDoctors() {
+  return (
+    <Page title="Doctor directory & availability" subtitle="Consultation fees, schedules, leave status, and open slots">
+      <HospitalScope>
+        {(scope) => <DoctorsBody scope={scope} />}
+      </HospitalScope>
+    </Page>
+  );
+}
+
+function DoctorsBody({ scope }: { scope: HospitalScopeValue }) {
+  const [date, setDate] = useState(() => todayIso());
+  const [slotDoc, setSlotDoc] = useState<Row | null>(null);
+  const q = useHospitalQuery<Row[]>('/hospital/doctors/availability', {
+    hospital_id: scope.hospitalId,
+    branch_id: scope.branchId,
+    date,
+  });
+
+  const docs = (q.data || []).map((d) => ({
+    ...d,
+    fee_display: amount(d.consultation_fee_paise),
+    followup_display: amount(d.revisit_fee_paise),
+    availability_display: d.on_approved_leave
+      ? 'On approved leave'
+      : d.is_available_on_date
+        ? 'Available'
+        : 'No schedule',
+  }));
+
+  return (
+    <>
+      <Line>
+        <Field label="Check availability date (YYYY-MM-DD)" value={date} onChange={setDate} style={grow} />
+      </Line>
+      <Status query={q}>
+        <Records
+          rows={docs}
+          empty="No doctors configured for this hospital"
+          columns={[
+            'name|Doctor',
+            'specialization',
+            'fee_display|Fee',
+            'followup_display|Follow-up fee',
+            'attendance_status|Attendance',
+            'waiting_queue_length|Queue',
+            'completed_consultations_today|Completed',
+            'availability_display|Availability',
+          ]}
+          inline={(d) => (
+            <Act compact label="View slots" kind="outline" onPress={() => setSlotDoc(d)} />
+          )}
+        />
+      </Status>
+      {slotDoc && (
+        <DoctorSlotsModal
+          scope={scope}
+          doctor={slotDoc}
+          date={date}
+          onClose={() => setSlotDoc(null)}
+        />
+      )}
+    </>
+  );
+}
+
+function DoctorSlotsModal({
+  scope,
+  doctor,
+  date,
+  onClose,
+}: {
+  scope: HospitalScopeValue;
+  doctor: Row;
+  date: string;
+  onClose: () => void;
+}) {
+  const q = useHospitalQuery(`/hospital/doctors/${doctor.doctor_id}/slots`, {
+    hospital_id: scope.hospitalId,
+    branch_id: scope.branchId,
+    date,
+  });
+  return (
+    <Dialog open title={`Slots: ${doctor.name} (${date})`} close={onClose}>
+      <Status query={q}>
+        {q.data && (
+          <>
+            {!q.data.available && (
+              <Badge tone="warning">{q.data.reason || 'Unavailable'}</Badge>
+            )}
+            <Records
+              rows={(q.data.slots || []).map((s: Row) => ({
+                ...s,
+                fee: amount(s.consultation_fee_paise),
+                status: s.available ? `${s.remaining_capacity} open` : 'Full',
+              }))}
+              empty="No appointment slots available on this date"
+              columns={['start_time|Start', 'end_time|End', 'booked_count|Booked', 'capacity|Cap', 'fee|Fee', 'status|State']}
+            />
+          </>
+        )}
+      </Status>
+    </Dialog>
+  );
+}

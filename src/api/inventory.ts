@@ -322,14 +322,14 @@ export const inventoryApi = {
 
   searchMasterMedicines: async (q: string): Promise<Medicine[]> => {
     try {
-      const res = await apiClient.get('/inventory/master-search', { params: { q } });
+      const res = await apiClient.get('/master/search', { params: { q } });
       const raw = res.data.data ?? res.data;
       return (Array.isArray(raw) ? raw : []).map((r: Record<string, unknown>) =>
         normalizeMasterSuggestion(r),
       );
     } catch {
       // Fallback: search in main inventory if master search endpoint doesn't exist
-      const res = await apiClient.get('/inventory/search', { params: { q } });
+      const res = await apiClient.get('/inventory/medicines/search', { params: { q } });
       const raw = res.data.data ?? res.data;
       return (Array.isArray(raw) ? raw : ((raw as any).results ?? [])).map((r: Record<string, unknown>) =>
         normalizeMasterSuggestion(r),

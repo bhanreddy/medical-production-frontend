@@ -1,0 +1,136 @@
+import React from 'react';
+import { Page, Panel, Status, T, Line, Col, Badge, grow, useSpace } from '../ui';
+import { Stats } from '../Metrics';
+import { amount } from '../owner/model';
+import { Facts, Jump, Records, Section, Split } from '../owner/Display';
+import { HospitalScope, useHospitalQuery, type HospitalScopeValue } from './shared';
+
+export function ReceptionDashboard() {
+  return (
+    <Page title="Hospital Reception" subtitle="Daily patient flow, appointments, queues, revisits, and collections">
+      <HospitalScope dates doctorFilter>
+        {(scope) => <DashboardBody scope={scope} />}
+      </HospitalScope>
+    </Page>
+  );
+}
+
+function DashboardBody({ scope }: { scope: HospitalScopeValue }) {
+  const { c } = useSpace();
+  const q = useHospitalQuery('/hospital/reception/dashboard', scope.params, Boolean(scope.hospitalId), 20_000);
+  const d = q.data;
+  const p = d?.patient_statistics;
+  const a = d?.appointment_statistics;
+  const doc = d?.doctor_statistics;
+  const rev = d?.revisit_statistics;
+  const col = d?.collection_statistics;
+
+  return (
+    <Status query={q}>
+      {d && (
+        <>
+          <Stats
+            items={[
+              ['Registered today', p?.registered_in_period ?? 0, `${p?.new_patients ?? 0} new · ${p?.returning_patients ?? 0} returning`],
+              ['Waiting in queue', p?.waiting_for_consultation ?? 0, `${p?.in_consultation ?? 0} in consultation`],
+              ['Completed visits', p?.completed_consultations ?? 0, `${p?.total_visits ?? 0} total visits`],
+              ['Net collections', amount(col?.net_collections_paise), `${amount(col?.pending_consultation_payments_paise)} pending`],
+            ]}
+          />
+          <Split>
+            <Section title="Appointments">
+              <Facts
+                row={a}
+                keys={[
+                  'period_appointments|Appointments in period',
+                  'upcoming_appointments|Upcoming appointments',
+                  'confirmed_appointments|Confirmed',
+                  'arrived_patients|Arrived',
+                  'cancelled_appointments|Cancelled',
+                  'no_show_appointments|No-show',
+                ]}
+              />
+              <Jump path="/hospital/appointments" label="Manage appointments" detail="Book, confirm, reschedule, or mark arrival" />
+            </Section>
+            <Section title="Revisits">
+              <Facts
+                row={rev}
+                keys={[
+                  'today_revisits|Today revisits',
+                  'tomorrow_revisits|Tomorrow revisits',
+                  'upcoming_revisits|Upcoming revisits',
+                  'missed_revisits|Missed revisits',
+                  'completed_revisits|Completed revisits',
+                ]}
+              />
+              <Jump path="/hospital/revisits" label="Manage revisits" detail="Schedule, confirm, and check in returning patients" />
+            </Section>
+          </Split>
+          <Split>
+            <Section
+              title="Doctors"
+              action={<Badge>{`${doc?.available_doctors ?? 0}/${doc?.total_assigned_doctors ?? 0} available`}</Badge>}
+            >
+              <Facts
+                row={doc}
+                keys={[
+                  'total_assigned_doctors|Total assigned doctors',
+                  'available_doctors|Available',
+                  'currently_consulting_doctors|Currently consulting',
+                  'doctors_on_approved_leave|On approved leave',
+                ]}
+              />
+              <Records
+                rows={doc?.doctor_wise || []}
+                empty="No doctors assigned"
+                columns={[
+                  'doctor_name|Doctor',
+                  'specialization',
+                  'waiting_count|Waiting',
+                  'completed_count|Completed',
+                ]}
+              />
+            </Section>
+            <Section title="Collections breakdown">
+              <Panel style={{ backgroundColor: c.background }}>
+                <Line>
+                  <Col style={grow}>
+                    <T size={12} muted>Cash</T>
+                    <T bold>{amount(col?.cash_collections_paise)}</T>
+                  </Col>
+                  <Col style={grow}>
+                    <T size={12} muted>UPI</T>
+                    <T bold>{amount(col?.upi_collections_paise)}</T>
+                  </Col>
+                  <Col style={grow}>
+                    <T size={12} muted>Card</T>
+                    <T bold>{amount(col?.card_collections_paise)}</T>
+                  </Col>
+                  <Col style={grow}>
+                    <T size={12} muted>Refunds</T>
+                    <T bold>{amount(col?.refund_amount_paise)}</T>
+                  </Col>
+                </Line>
+              </Panel>
+              <Records
+                rows={(col?.receptionist_wise_collections || []).map((r: any) => ({
+                  ...r,
+                  total_display: amount(r.total_paise),
+                }))}
+                empty="No collections recorded in period"
+                columns={['name|Receptionist', 'count|Receipts', 'total_display|Collected']}
+              />
+              <Jump path="/hospital/collections" label="Daily collections & closing" detail="Reconcile cash drawer and review breakdowns" />
+            </Section>
+          </Split>
+          <Split>
+            <Jump path="/hospital/patients" label="Patient registration & search" detail="Register new patients or open visit history" />
+            <Jump path="/hospital/queue" label="Live queue & tokens" detail="Issue tokens, call next, skip, recall, or transfer" />
+            <Jump path="/hospital/billing" label="Consultation billing" detail="Generate invoices, record payments, and print receipts" />
+            <Jump path="/hospital/reports" label="Hospital reports" detail="Export 19 operational reports (CSV, XLSX, PDF)" />
+          </Split>
+        </>
+      )}
+    </Status>
+  );
+}

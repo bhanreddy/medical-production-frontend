@@ -149,7 +149,7 @@ export const reportsApi = {
   },
 
   getExpiryReport: async (days: number): Promise<ExpiryItem[]> => {
-    const res = await apiClient.get('/reports/expiry', { params: { days } });
+    const res = await apiClient.get('/reports/expiry-report', { params: { days } });
     const raw = res.data.data ?? res.data;
     return (Array.isArray(raw) ? raw : []).map((r: Record<string, any>) => ({
       batchId: String(r.batchId ?? r.batch_id ?? r.id ?? ''),
@@ -206,7 +206,7 @@ export const reportsApi = {
   },
 
   getGstr1: async (month: number, year: number): Promise<Gstr1Data> => {
-    const res = await apiClient.get('/reports/gstr1', { params: { month, year } });
+    const res = await apiClient.get('/reports/gstr1-export', { params: { month, year } });
     const raw = res.data.data ?? res.data;
     return {
       month,

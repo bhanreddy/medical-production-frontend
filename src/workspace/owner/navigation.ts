@@ -17,6 +17,8 @@ import {
   Users,
   Wallet,
   Banknote,
+  ClipboardList,
+  Stethoscope,
   type LucideIcon,
 } from 'lucide-react-native';
 
@@ -25,6 +27,38 @@ export type Groups = [string, Nav[]][];
 export const ownerLink: Nav = ['Owner workspace', '/owner', BriefcaseBusiness];
 export const staffLink: Nav = ['My workspace', '/employee', BookUser];
 export const posLink: Nav = ['Medical POS', '/dashboard', Store];
+export const receptionLink: Nav = ['Hospital Reception', '/hospital', Hospital];
+
+export const hospitalReceptionNav: Groups = [
+  [
+    '',
+    [
+      ['Reception dashboard', '/hospital', LayoutDashboard],
+      ['Queue & tokens', '/hospital/queue', Clock3],
+    ],
+  ],
+  [
+    'Patients & visits',
+    [
+      ['Patients', '/hospital/patients', Users],
+      ['Patient visits', '/hospital/visits', ClipboardList],
+      ['Appointments', '/hospital/appointments', CalendarDays],
+      ['Revisits', '/hospital/revisits', CalendarClock],
+    ],
+  ],
+  [
+    'Doctors & billing',
+    [
+      ['Doctor availability', '/hospital/doctors', Stethoscope],
+      ['Billing & receipts', '/hospital/billing', Receipt],
+      ['Daily collections', '/hospital/collections', Wallet],
+    ],
+  ],
+  [
+    'Reports',
+    [['Hospital reports', '/hospital/reports', FileBarChart]],
+  ],
+];
 
 export const management: Groups = [
   [

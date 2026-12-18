@@ -5,7 +5,7 @@ import { type Row } from '../data';
 import { Stats } from '../Metrics';
 import { useResource } from './api';
 import { Edit } from './Forms';
-import { Facts, Records, Scope, active, options, type ScopeData } from './Display';
+import { Facts, Jump, Records, Scope, active, options, type ScopeData } from './Display';
 import { amount, days, employee, field, numbers, repeated, select } from './model';
 import { address, email, hours, name, phone, zone } from './Organization';
 import { Expense } from './Finance';
@@ -63,7 +63,23 @@ function Hospital({ scope, tab }: { scope: ScopeData; tab: string }) {
               ]}
             />
           )}
-          {!metrics.data?.operational_modules_active && (
+          {metrics.data?.operational_modules_active && metrics.data?.operational_metrics ? (
+            <>
+              <Stats
+                items={[
+                  ['Visits today', metrics.data.operational_metrics.today_patients ?? 0],
+                  ['Active queue', metrics.data.operational_metrics.patient_queue_count ?? 0],
+                  ['Completed', metrics.data.operational_metrics.completed_consultations ?? 0],
+                  ['Collections', amount(metrics.data.operational_metrics.hospital_collections_paise)],
+                ]}
+              />
+              <Jump
+                path="/hospital"
+                label="Open Hospital Reception workspace"
+                detail="Patients, appointments, live queues, revisits, billing, and collections"
+              />
+            </>
+          ) : (
             <Panel>
               <T bold>Clinical activity unavailable</T>
               <T muted>
