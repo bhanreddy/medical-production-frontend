@@ -1,8 +1,6 @@
 import {
   Activity,
   Bell,
-  BookUser,
-  BriefcaseBusiness,
   Building2,
   CalendarDays,
   CalendarClock,
@@ -24,11 +22,6 @@ import {
 
 export type Nav = [string, string, LucideIcon, number?];
 export type Groups = [string, Nav[]][];
-export const ownerLink: Nav = ['Owner workspace', '/owner', BriefcaseBusiness];
-export const staffLink: Nav = ['My workspace', '/employee', BookUser];
-export const posLink: Nav = ['Medical POS', '/dashboard', Store];
-export const receptionLink: Nav = ['Hospital Reception', '/hospital', Hospital];
-
 export const hospitalReceptionNav: Groups = [
   [
     '',
@@ -54,10 +47,7 @@ export const hospitalReceptionNav: Groups = [
       ['Daily collections', '/hospital/collections', Wallet],
     ],
   ],
-  [
-    'Reports',
-    [['Hospital reports', '/hospital/reports', FileBarChart]],
-  ],
+  ['Reports', [['Hospital reports', '/hospital/reports', FileBarChart]]],
 ];
 
 export const management: Groups = [
@@ -65,7 +55,8 @@ export const management: Groups = [
     '',
     [
       ['Overview', '/owner', LayoutDashboard],
-      ['Notifications', '/owner/notifications', Bell],
+      ['Employees', '/owner/employees', Users],
+      ['Roles & permissions', '/owner/roles', ShieldCheck],
     ],
   ],
   [
@@ -74,8 +65,7 @@ export const management: Groups = [
       ['Businesses & branches', '/owner/businesses', Building2],
       ['Hospitals', '/owner/hospitals', Hospital],
       ['Medical stores', '/owner/medical', Store],
-      ['Employees', '/owner/employees', Users],
-      ['Roles & permissions', '/owner/roles', ShieldCheck],
+      ['Facilities & audit', '/owner/access', Hospital],
     ],
   ],
   [
@@ -99,14 +89,16 @@ export const management: Groups = [
   [
     'Account',
     [
+      ['Notifications', '/owner/notifications', Bell],
       ['Activity log', '/owner/activity', Activity],
       ['Owner settings', '/owner/settings', Settings],
+      ['Billing & plans', '/owner/billing', Receipt],
     ],
   ],
 ];
 export const selfService: Groups = [
   [
-    '',
+    'Personal',
     [
       ['My day', '/employee', LayoutDashboard],
       ['My attendance', '/employee/attendance', Clock3],

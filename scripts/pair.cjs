@@ -102,7 +102,7 @@ async function pageFor(browser, web, width, dark = false, motion = false) {
     });
   });
   await page.addInitScript(
-    ({ user, session, pub, dark }) => {
+    ({ user, session, pub, dark, web }) => {
       window.print = () => {};
       localStorage.setItem('theme', dark ? 'dark' : 'light');
       localStorage.setItem(
@@ -121,7 +121,9 @@ async function pageFor(browser, web, width, dark = false, motion = false) {
         sessionStorage.clear();
         return;
       }
-      user.role = location.pathname.startsWith('/admin') ? 'SUPER_ADMIN' : 'OWNER';
+      user.role = !web || location.pathname.startsWith('/admin') ? 'SUPER_ADMIN' : 'OWNER';
+      if (!web && !location.pathname.startsWith('/admin'))
+        sessionStorage.setItem('medpos-view', JSON.stringify({ id: 'test', name: 'Test Pharmacy' }));
       localStorage.setItem('supabase_session_json', JSON.stringify(session));
       localStorage.setItem('auth_profile_json', JSON.stringify(user));
       localStorage.setItem('sb-example-auth-token', JSON.stringify(session));
@@ -131,13 +133,13 @@ async function pageFor(browser, web, width, dark = false, motion = false) {
       );
       localStorage.setItem('med_pos_user', JSON.stringify({ ...user, clinicId: 'test' }));
     },
-    { user, session, pub, dark },
+    { user, session, pub, dark, web },
   );
   async function visit(p, state) {
     release();
     fixture = state?.fixture;
     errors.length = requests.length = 0;
-    role = p.startsWith('/admin') ? 'SUPER_ADMIN' : 'OWNER';
+    role = !web || p.startsWith('/admin') ? 'SUPER_ADMIN' : 'OWNER';
     await page.goto(domain + p, { waitUntil: 'load', timeout: 15000 });
     await page
       .waitForFunction(() => document.body.innerText.trim().length > 12, null, { timeout: 2500 })

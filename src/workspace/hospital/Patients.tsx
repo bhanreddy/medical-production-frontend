@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import {useWork} from '../work/context';
 import { Download, Plus, Upload } from 'lucide-react-native';
 import { Act, Badge, Col, Dialog, Field, Line, Page, Pager, Panel, Problem, Status, T, Tabs, grow } from '../ui';
 import { notify, useDelay, useJob, type Row } from '../data';
@@ -51,6 +52,7 @@ function PatientsContent({
   page: number;
   setPage: (p: number) => void;
 }) {
+  const register=useWork().active?.permissions.includes('hospital.reception.operate');
   const [regOpen, setRegOpen] = useState(false);
   const [selectedId, setSelectedId] = useState('');
   const q = useDelay(search);
@@ -73,7 +75,7 @@ function PatientsContent({
           onChange={setSearch}
           style={grow}
         />
-        <Act label="Register patient" icon={Plus} kind="solid" onPress={() => setRegOpen(true)} />
+        {register&&<Act label="Register patient" icon={Plus} kind="solid" onPress={() => setRegOpen(true)} />}
       </Line>
       <Status query={listQuery}>
         <Records
@@ -250,13 +252,15 @@ function PatientProfileModal({ patientId, onClose }: { patientId: string; onClos
     setEditing(true);
   };
 
+  const billing=useWork().active?.permissions.includes('hospital.billing');
+  const [docType, setDocType]=useState('ID_PROOF');
   const uploadDoc = () =>
     job.run(async () => {
       const f = await pick(['application/pdf', 'image/png', 'image/jpeg', 'image/webp']);
       if (!f) return;
       const b64 = await fileToBase64(f);
       await hospitalWrite(`/hospital/patients/${patientId}/documents`, 'post', {
-        document_type: 'ID_PROOF',
+        document_type: docType,
         title: f.name || 'Patient document',
         file_name: f.name || 'document.pdf',
         mime_type: f.mimeType || 'application/pdf',
@@ -270,7 +274,7 @@ function PatientProfileModal({ patientId, onClose }: { patientId: string; onClos
         {p && (
           <>
             <Tabs
-              items={['Profile', 'Visits', 'Appointments', 'Revisits', 'Payments', 'Documents']}
+              items={['Profile', 'Visits', 'Appointments', 'Revisits', ...(billing?['Payments']:[]), 'Documents']}
               value={tab}
               onChange={setTab}
             />
@@ -382,6 +386,8 @@ function PatientProfileModal({ patientId, onClose }: { patientId: string; onClos
             )}
             {tab === 'Documents' && (
               <>
+                <T bold>Document type</T>
+                <Tabs items={['ID_PROOF','PHOTO','CONSENT_FORM','OTHER']} value={docType} onChange={setDocType}/>
                 <Line>
                   <Act label="Upload document" icon={Upload} kind="solid" busy={job.pending} onPress={uploadDoc} />
                 </Line>

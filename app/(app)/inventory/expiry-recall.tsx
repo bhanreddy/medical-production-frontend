@@ -1,3 +1,4 @@
+import { useShopAction } from '@/workspace/work/context';
 import { useState, useEffect } from 'react';
 import { View, StyleSheet } from 'react-native';
 import Animated, {
@@ -27,7 +28,7 @@ import {
 } from '@/workspace/ui';
 import { Stats } from '@/workspace/Metrics';
 import { MedicineSearch } from '@/workspace/MedicineSearch';
-import { useGet, date, money, api, useJob, useRole, keyOf, type Row } from '@/workspace/data';
+import { useGet, date, money, api, useJob, keyOf, type Row } from '@/workspace/data';
 function Slide({ clock, second = false }: { clock: SharedValue<number>; second?: boolean }) {
   const style = useAnimatedStyle(() => {
     const progress = ((clock.value + (second ? 1000 : 0)) % 2000) / 2000;
@@ -94,7 +95,7 @@ export default function Recall() {
     i = windows.indexOf(window),
     risk = tab === 'Expiry Intelligence';
   const { width, c } = useSpace(),
-    owner = useRole() === 'OWNER',
+    owner = useShopAction('medical.inventory.manage'),
     job = useJob();
   const [action, choose] = useState(''),
     [v, fields] = useState<Row>({}),

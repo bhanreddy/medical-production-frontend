@@ -1,0 +1,25 @@
+name: Shared Expo frontend
+on: [pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    env:
+      EXPO_NO_DOTENV: '1'
+      EXPO_NO_TELEMETRY: '1'
+      EXPO_PUBLIC_MEDPOS_STAGE: '1'
+      EXPO_PUBLIC_API_URL: https://api.example.invalid/api
+      EXPO_PUBLIC_SUPABASE_URL: https://qa.example.invalid
+      EXPO_PUBLIC_SUPABASE_ANON_KEY: sb_publishable_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: node scripts/check-stage.cjs
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build:all

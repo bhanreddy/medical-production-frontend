@@ -31,8 +31,13 @@ import {
   Activity,
   IdCard,
   UserRound,
+  MapPin,
+  BriefcaseBusiness,
+  Hospital,
+  ShieldCheck,
 } from 'lucide-react-native';
 import NetInfo from '@react-native-community/netinfo';
+import { useIdleLock } from './work/useIdleLock';
 import { useAuthStore } from '@/stores/authStore';
 import { useRealtimeEvents } from '@/hooks/useRealtimeEvents';
 import { store } from '@/utils/storage';
@@ -42,21 +47,12 @@ import { FestivalPosterGate } from '@/components/ui/FestivalPosterGate';
 import { useView, clinicView } from './session';
 import { useSpace, Col, T, Act, Line, Dialog, ThemeSwitch, Field, grow, Problem } from './ui';
 import { useGet, useKeys, notify } from './data';
-import {
-  management,
-  selfService,
-  ownerLink,
-  staffLink,
-  posLink,
-  receptionLink,
-  hospitalReceptionNav,
-  type Nav,
-  type Groups,
-} from './owner/navigation';
+import { management, selfService, hospitalReceptionNav, type Nav, type Groups } from './owner/navigation';
 import { Dock } from './Dock';
 import { Sidebar, NavigationItem } from './Sidebar';
-import { useResource } from './owner/api';
-import { canUseMedical } from './owner/model';
+import { human } from './owner/model';
+import { AccessBoundary, useWork } from './work/context';
+import { desks, permits, staffHome } from './work/policy';
 import { Account } from './Account';
 const sections: Groups = [
   [
@@ -128,7 +124,6 @@ const shortcuts: Nav[] = [
   ['Staff & access', '/settings/users', Users],
   ['Billing & plans', '/settings/billing', Wallet],
 ];
-const ownerOnly = ['/settings/users', '/settings/import', '/settings/billing'];
 export default function Shell() {
   const auth = useAuthStore(),
     path = usePathname(),
@@ -142,7 +137,7 @@ export default function Shell() {
   const order = params.merchantOrderId || params.merchant_order_id;
   if (
     (!auth.isAuthenticated || auth.locked) &&
-    path === '/settings/billing' &&
+    (path === '/settings/billing' || path === '/owner/billing') &&
     typeof order === 'string' &&
     order.trim()
   ) {
@@ -159,68 +154,58 @@ export default function Shell() {
   }
   if (!auth.isAuthenticated) return <Redirect href="/login" />;
   if (auth.locked) return <Redirect href="/pin" />;
-  if (
-    (admin && role !== 'SUPER_ADMIN') ||
-    (ownerOnly.includes(path) && !['OWNER', 'SUPER_ADMIN'].includes(role || ''))
-  )
-    return <Redirect href="/403" />;
-  if (!view.id && role === 'SUPER_ADMIN' && path === '/dashboard')
-    return <Redirect href="/admin/dashboard" />;
-  const owner = role === 'OWNER' || (role === 'SUPER_ADMIN' && !!view.id);
-  const reception = path.startsWith('/hospital');
-  if (path.startsWith('/owner') && !owner) return <Redirect href="/403" />;
-  if (reception && !owner && role !== 'RECEPTIONIST') return <Redirect href="/403" />;
-  if (!owner && !admin && role !== 'SUPER_ADMIN') return <EmployeeGate />;
-  if (path.startsWith('/employee')) return <Redirect href="/403" />;
-  return <Workspace admin={admin} owner={owner} />;
-}
-
-function EmployeeGate() {
-  const path = usePathname(),
-    role = useAuthStore((s) => s.user?.role);
-  const profile = useResource('/employee/profile');
-  const self = path.startsWith('/employee');
-  const reception = path.startsWith('/hospital');
-  const medical = canUseMedical(role, profile.data?.employee, profile.error);
-  const canReception = role === 'RECEPTIONIST';
-  if (!self && profile.isPending)
-    return (
-      <SafeAreaView>
-        <T>Checking workspace access…</T>
-      </SafeAreaView>
-    );
-  if (canReception && !self && !reception) return <Redirect href="/hospital" />;
-  if (!canReception && !self && !medical) return <Redirect href="/employee" />;
+  if (admin) return role === 'SUPER_ADMIN' ? <Workspace admin /> : <Redirect href="/403" />;
+  const managing = path === '/owner' || path.startsWith('/owner/');
+  if (role === 'OWNER') {
+    if (path === '/settings/billing')
+      return (
+        <Redirect
+          href={{
+            pathname: '/owner/billing',
+            params: { merchantOrderId: typeof order === 'string' ? order : '' },
+          }}
+        />
+      );
+  }
+  if (managing && role !== 'OWNER') return <Redirect href="/403" />;
+  if (role === 'SUPER_ADMIN') {
+    if (!view.id) return <Redirect href="/admin/dashboard" />;
+    if (/^\/(hospital|employee|work)(\/|$)/.test(path)) return <Redirect href="/403" />;
+    return <Workspace clinic />;
+  }
   return (
-    <Workspace
-      admin={false}
-      medical={medical && !!profile.data?.employee}
-      canReception={canReception}
-      employeeName={profile.data?.assigned_business?.name}
-    />
+    <AccessBoundary key={auth.user?.id} managing={managing}>
+      <Workspace owner={managing} />
+    </AccessBoundary>
   );
 }
+
 function Live() {
   useRealtimeEvents();
   return <FestivalPosterGate />;
 }
-function Workspace({
-  admin,
-  owner,
-  medical,
-  canReception,
-  employeeName,
-}: {
-  admin: boolean;
-  owner?: boolean;
-  medical?: boolean;
-  canReception?: boolean;
-  employeeName?: string;
-}) {
+function Workspace({ admin, owner, clinic }: { admin?: boolean; owner?: boolean; clinic?: boolean }) {
   const { c, dark, phone, small, wide, muted, subtle } = useSpace(),
     user = useAuthStore((s) => s.user),
     view = useView(),
     path = usePathname();
+  const { active: place, places, switchTo } = useWork();
+  const dualAccess = user?.role === 'OWNER' && places.length > 0;
+  const touch = useIdleLock(!!user);
+  const medical = place?.business_type === 'MEDICAL';
+  const storeView = !!clinic || medical;
+  const reception = !!place && permits(place, '/hospital');
+  const homePath = admin ? '/admin/dashboard' : owner ? '/owner' : place ? staffHome(place) : '/dashboard';
+  const workspace = admin
+    ? 'Administration'
+    : owner
+      ? 'Owner workspace'
+      : storeView
+        ? 'Medical POS'
+        : reception
+          ? 'Hospital Reception'
+          : 'Hospital';
+  const roleLabel = place?.roles.map(human).join(' · ') || human(user?.role || '');
   const initials = (user?.name?.trim() || user?.email?.trim() || '')
     .split(/\s+/)
     .slice(0, 2)
@@ -237,41 +222,22 @@ function Workspace({
   const { reduceMotion } = useGlassPreferences();
   const [skip, showSkip] = useState(false);
   // Keep tablet content at full width when expanding navigation over the rail.
-  const compact = !wide || pref === 'true',
-    ok = (p: string) => !ownerOnly.includes(p) || ['SUPER_ADMIN', 'OWNER'].includes(user?.role || '');
-  const managing = path.startsWith('/owner'),
-    reception = path.startsWith('/hospital'),
-    self = path.startsWith('/employee');
-  const storeView = !admin && !managing && !reception && !self;
-  const homePath = admin ? '/admin/dashboard' : managing ? '/owner' : reception ? '/hospital' : self ? '/employee' : '/dashboard';
-  const workspaceLinks: Nav[] = [];
-  if (owner) {
-    if (managing) workspaceLinks.push(posLink, receptionLink);
-    else if (reception) workspaceLinks.push(ownerLink, posLink);
-    else if (storeView) workspaceLinks.push(ownerLink, receptionLink);
-  } else if (reception && canReception) {
-    workspaceLinks.push(staffLink);
-  } else if (self) {
-    if (medical) workspaceLinks.push(posLink);
-    if (canReception) workspaceLinks.push(receptionLink);
-  } else if (storeView && medical) {
-    workspaceLinks.push(staffLink);
-  }
-  const groups: Groups = admin
-    ? adminNav
-    : managing
-      ? management
-      : reception
-        ? hospitalReceptionNav
-        : self
-          ? selfService
-          : sections.map(([title, links]) => [title, links.filter((item) => ok(item[1]))]);
-  const pages = groups.flatMap((g) => g[1]);
-  const items = [
-    ...workspaceLinks,
-    ...pages,
-    ...(storeView ? shortcuts.filter((item) => ok(item[1])) : []),
+  const compact = !wide || pref === 'true';
+  const ok = (p: string) => !!clinic || permits(place, p);
+  const links: Nav[] = Object.entries(desks)
+    .filter(([id]) => permits(place, '/work/' + id))
+    .map(([id, [label]]) => [label, '/work/' + id, ClipboardList]);
+  const reduced = (groups: Groups): Groups =>
+    groups.map(([t, items]): Groups[number] => [t, items.filter((i) => ok(i[1]))]).filter((g) => g[1].length);
+  const staffGroups: Groups = [
+    ...(homePath === '/work' ? [['', [['My work', '/work', LayoutDashboard]]] as Groups[number]] : []),
+    ...reduced(medical ? sections : hospitalReceptionNav),
+    ...(links.length ? [['Tasks', links] as Groups[number]] : []),
+    ...reduced(selfService),
   ];
+  const groups = admin ? adminNav : owner ? management : clinic ? sections : staffGroups;
+  const pages = groups.flatMap((g) => g[1]);
+  const items = [...pages, ...(storeView ? shortcuts.filter((item) => ok(item[1])) : [])];
   // Shortcuts can own the breadcrumb while a parent page stays selected in the sidebar.
   const current = (list: Nav[]) =>
     list
@@ -279,20 +245,12 @@ function Workspace({
       .sort((a, b) => b[1].length - a[1].length)[0];
   const active = current(items);
   const selectedPage = current(pages);
-  const profile = useGet('/clinics/me', undefined, storeView);
-  const shop = managing
-    ? 'Owner workspace'
-    : reception
-      ? employeeName || 'Hospital Reception'
-      : self
-        ? employeeName || 'My workspace'
-        : admin
-          ? 'Nexsyrus'
-          : profile.data?.name || view.name || 'Medical shop';
+  const profile = useGet('/clinics/me', undefined, storeView && ok('/inventory'));
+  const shop = place?.name || (clinic ? profile.data?.name || view.name : workspace);
   const alerts = useQuery({
     queryKey: ['clinic-header-alerts'],
     queryFn: InventoryAlertService.getCounts,
-    enabled: storeView,
+    enabled: storeView && ok('/inventory'),
     staleTime: 30000,
   });
   const counts = alerts.data,
@@ -301,6 +259,7 @@ function Workspace({
       ['Expiring soon', counts?.expiry || 0, '/inventory?focus=expiring'],
       ['Reorder queue', counts?.shortbook || 0, '/shortbook'],
     ];
+  if (!ok('/shortbook')) alertRows.pop();
   const total = alertRows.reduce((a, r) => a + r[1], 0);
   const matches = items
     .filter(([name, p]) =>
@@ -355,9 +314,7 @@ function Workspace({
     if (dialog === 'Search workspace pages') {
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault();
-        setIndex(
-          (index + (e.key === 'ArrowDown' ? 1 : -1) + matches.length) % Math.max(1, matches.length),
-        );
+        setIndex((index + (e.key === 'ArrowDown' ? 1 : -1) + matches.length) % Math.max(1, matches.length));
       } else if (e.key === 'Enter' && matches[index]) {
         e.preventDefault();
         jump(matches[index][1]);
@@ -384,19 +341,19 @@ function Workspace({
     }
   });
   function link(item: Nav) {
-    return (
-      <NavigationItem key={item[1]} item={item} selected={active?.[1] === item[1]} onPress={dismiss} />
-    );
+    return <NavigationItem key={item[1]} item={item} selected={active?.[1] === item[1]} onPress={dismiss} />;
   }
   const sidebar = (drawer: boolean) => (
     <Sidebar
       key={homePath}
-      shop={shop}
+      shop={workspace}
+      icon={admin ? ShieldCheck : owner ? BriefcaseBusiness : storeView ? Store : Hospital}
+      roleLabel={roleLabel}
+      choosePlace={dualAccess || places.length > 1 ? () => open('Choose workplace') : undefined}
       logo={storeView ? profile.data?.logo_url : undefined}
-      subtitle={admin ? 'Super admin' : storeView ? 'Nexsyrus POS' : 'Nexsyrus'}
+      subtitle={place ? place.branch + ' · ' + place.name : clinic ? shop : 'Nexsyrus'}
       userName={user?.name || user?.email}
       groups={groups}
-      workspaceLinks={workspaceLinks}
       selected={selectedPage?.[1]}
       compact={!drawer && compact}
       drawer={drawer}
@@ -437,42 +394,38 @@ function Workspace({
       </T>
     </Pressable>
   );
+  const staffTabs: Nav[] = storeView
+    ? [
+        ['Stock', '/inventory', PackageSearch],
+        ['Sales', '/billing', Receipt],
+      ]
+    : [
+        ['Queue', '/hospital/queue', Clock3],
+        ['Patients', '/hospital/patients', Users],
+        ['Billing', '/hospital/billing', Receipt],
+      ];
   const dock: Nav[] = admin
     ? adminNav[0][1].map(([name, url, icon], i) => [
         ['Home', 'Clinics', 'Users', 'Health'][i] || name,
         url,
         icon,
       ])
-    : managing
+    : owner
       ? [
           ['Overview', '/owner', LayoutDashboard],
           ['Staff', '/owner/employees', Users],
           ['Payroll', '/owner/payroll', Wallet],
         ]
-      : reception
-        ? [
-            ['Overview', '/hospital', LayoutDashboard],
-            ['Queue', '/hospital/queue', Clock3],
-            ['Patients', '/hospital/patients', Users],
-            ...(canReception ? [['My day', '/employee', staffLink[2]] as Nav] : [['Owner', '/owner', ownerLink[2]] as Nav]),
-          ]
-        : self
-          ? [
-              ...selfService[0][1].slice(0, 3),
-              ...(canReception ? [['Reception', '/hospital', receptionLink[2]] as Nav] : []),
-            ]
-          : [
-            ['Home', '/dashboard', LayoutDashboard],
-            ['Stock', '/inventory', PackageSearch],
-            ['Sales', '/billing', Receipt],
-            ...(owner
-              ? [['Owner', '/owner', ownerLink[2]] as Nav]
-              : medical
-                ? [['My day', '/employee', staffLink[2]] as Nav]
-                : []),
-          ];
+      : [
+          ['Home', homePath, LayoutDashboard],
+          ...staffTabs.filter(([, url]) => ok(url)).slice(0, 2),
+          ...(place && ok('/employee') ? [selfService[0][1][0]] : []),
+        ];
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: c.background, flexDirection: 'row' }}>
+    <SafeAreaView
+      onTouchStart={touch}
+      style={{ flex: 1, backgroundColor: c.background, flexDirection: 'row' }}
+    >
       {Platform.OS === 'web' && (
         <Pressable
           accessibilityRole="link"
@@ -514,10 +467,10 @@ function Workspace({
           >
             {!small && (
               <T muted size={12}>
-                Workspace
+                {owner ? 'Owner' : workspace}
               </T>
             )}
-            <ChevronRight size={13} color={muted} />
+            {!small && <ChevronRight size={13} color={muted} />}
             <T bold size={13} style={grow} lines={1}>
               {path.endsWith('/medications')
                 ? 'Medication history'
@@ -546,7 +499,7 @@ function Workspace({
               }}
             />
             <ThemeSwitch />
-            {!admin && !self && (
+            {(owner || (storeView && ok('/inventory'))) && (
               <View>
                 <Act
                   label="Open notifications"
@@ -555,7 +508,7 @@ function Workspace({
                   icon={Bell}
                   kind="quiet"
                   onPress={() => {
-                    if (managing) return jump('/owner/notifications');
+                    if (owner) return jump('/owner/notifications');
                     void alerts.refetch();
                     open('Notifications');
                   }}
@@ -618,7 +571,7 @@ function Workspace({
             {searchButton}
           </View>
         )}
-        {!!view.id && (
+        {clinic && !!view.id && (
           <Line style={{ padding: 8, backgroundColor: c.warningLight }}>
             <T style={grow}>Viewing {view.name} as administrator</T>
             <Act
@@ -646,19 +599,14 @@ function Workspace({
         {small && !keyboard && (
           <Dock
             items={dock}
-            selected={storeView ? current(dock)?.[1] : path}
+            selected={current(dock.filter(([, url]) => url === path || url !== homePath))?.[1]}
             menuOpen={dialog === 'menu'}
             onSelect={(url) => (url ? jump(url) : open('menu'))}
           />
         )}
       </Col>
       {dialog === 'menu' && (
-        <Modal
-          visible
-          transparent
-          animationType={reduceMotion ? 'none' : 'fade'}
-          onRequestClose={dismiss}
-        >
+        <Modal visible transparent animationType={reduceMotion ? 'none' : 'fade'} onRequestClose={dismiss}>
           <SafeAreaView style={{ flex: 1, backgroundColor: '#0006' }}>
             <Pressable accessible={false} style={{ position: 'absolute', inset: 0 }} onPress={dismiss} />
             {sidebar(true)}
@@ -672,9 +620,42 @@ function Workspace({
         headerAction={dialog === 'Nexsyrus ID' ? <ThemeSwitch /> : null}
         popover={dialog === 'Notifications'}
         open={!!dialog && dialog !== 'menu'}
-        close={() => open('')}
+        close={dismiss}
       >
-        {dialog === 'Search workspace pages' ? (
+        {dialog === 'Choose workplace' ? (
+          <>
+            {dualAccess && (
+              <Act
+                icon={BriefcaseBusiness}
+                label="Owner workspace"
+                kind={owner ? 'soft' : 'outline'}
+                onPress={() => {
+                  dismiss();
+                  if (!owner) router.replace('/owner');
+                }}
+              />
+            )}
+            {places.map((p) => (
+              <Col key={p.branch_id}>
+                <Act
+                  icon={MapPin}
+                  label={p.name + ' · ' + p.branch}
+                  kind={p === place ? 'soft' : 'outline'}
+                  onPress={() => {
+                    dismiss();
+                    if (owner) {
+                      useAuthStore.setState({ workplaceId: p.branch_id });
+                      router.replace(staffHome(p));
+                    } else switchTo(p);
+                  }}
+                />
+                <T muted size={12}>
+                  {p.roles.map(human).join(' · ')}
+                </T>
+              </Col>
+            ))}
+          </>
+        ) : dialog === 'Search workspace pages' ? (
           <>
             <Field
               autoFocus
@@ -709,11 +690,9 @@ function Workspace({
                       count + (count === 1 ? ' batch needs' : ' batches need') + ' a review',
                       count + (count === 1 ? ' item is' : ' items are') + ' ready to reorder',
                     ][i]
-                  : [
-                      'Stock levels are healthy',
-                      'No batches nearing expiry',
-                      'Your reorder queue is clear',
-                    ][i];
+                  : ['Stock levels are healthy', 'No batches nearing expiry', 'Your reorder queue is clear'][
+                      i
+                    ];
                 return (
                   <Interaction
                     key={url}
@@ -741,9 +720,7 @@ function Workspace({
                         </T>
                       </Col>
                       {count > 0 && (
-                        <View
-                          style={{ paddingHorizontal: 6, borderRadius: 10, backgroundColor: c.primary }}
-                        >
+                        <View style={{ paddingHorizontal: 6, borderRadius: 10, backgroundColor: c.primary }}>
                           <T bold size={11} color={c.text.inverse}>
                             {count}
                           </T>
@@ -756,12 +733,12 @@ function Workspace({
               })}
           </>
         ) : dialog === 'Nexsyrus ID' ? (
-          <Account shop={shop} />
+          <Account shop={shop} role={roleLabel} />
         ) : (
           groups.find((g) => g[0] === dialog)?.[1].map((i) => link(i))
         )}
       </Dialog>
-      {storeView && <Live />}
+      {clinic && <Live />}
     </SafeAreaView>
   );
 }

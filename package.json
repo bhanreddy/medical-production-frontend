@@ -4,7 +4,9 @@
   "main": "expo-router/entry",
   "scripts": {
     "start": "expo start",
+    "eas-build-pre-install": "node scripts/check-stage.cjs",
     "android": "expo run:android",
+    "android:qa": "node scripts/android-qa.cjs",
     "ios": "expo run:ios",
     "web": "expo start --web",
     "test:auth": "node --test tests/auth-session.test.cjs",
@@ -20,9 +22,10 @@
     "test:states": "node scripts/compare.cjs --states",
     "test:visual": "node scripts/compare.cjs",
     "test:interactions": "node scripts/interactions.cjs",
-    "test:all": "npm run typecheck && npm test && npm run test:parity -- --snapshot && node scripts/build-comparison.cjs --expo-only && node scripts/smoke.cjs .expo/paired/expo --login && node scripts/smoke.cjs .expo/paired/expo --login --phone && npm run test:owner",
+    "test:all": "npm run typecheck && npm test && npm run test:parity -- --snapshot && node scripts/build-comparison.cjs --expo-only && node scripts/smoke.cjs .expo/paired/expo --login && node scripts/smoke.cjs .expo/paired/expo --login --phone && npm run test:owner && npm run test:roles",
     "parity:update": "node scripts/parity.cjs --update",
     "test:comparison": "npm run typecheck && npm test && npm run test:parity -- --live && npm run build:comparison && node scripts/smoke.cjs .expo/paired/expo --login && node scripts/smoke.cjs .expo/paired/expo --login --phone && npm run test:interactions && npm run test:visual && npm run test:states",
+    "test:roles": "node scripts/smoke.cjs .expo/paired/expo --sidebar && node scripts/smoke.cjs .expo/paired/expo --sidebar --phone && node scripts/smoke.cjs .expo/paired/expo --staff",
     "test:owner": "node scripts/smoke.cjs .expo/paired/expo --owner && node scripts/smoke.cjs .expo/paired/expo --owner --phone"
   },
   "dependencies": {
@@ -93,7 +96,11 @@
     "typescript": "~5.9.2"
   },
   "overrides": {
-    "react-native-nitro-modules": "0.35.6"
+    "react-native-nitro-modules": "0.35.6",
+    "@expo/metro-config": {
+      "postcss": "8.5.35"
+    },
+    "semver@>=7 <7.8.6": "7.8.6"
   },
   "private": true
 }

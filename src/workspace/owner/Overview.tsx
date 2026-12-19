@@ -284,7 +284,6 @@ function StoreSummary({ params }: { params: Row }) {
           <Section title="Medical businesses">
             <Records rows={d.businesses} columns={['name', 'code', 'city', 'status']} />
           </Section>
-          <Jump label="Open Medical POS" detail="Uses your signed-in clinic" path="/dashboard" />
         </>
       )}
     </Status>

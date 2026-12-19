@@ -137,7 +137,7 @@ export function mapMedicineSearchResult(m: any, allowExpired: boolean, today: st
     min_stock_alert: Number(m.low_stock_threshold ?? m.min_stock_alert ?? 5),
     is_active: m.is_active === 1 || m.is_active === true,
     brand_name: m.brand_name,
-    prescription_required: Boolean(m.prescription_required || m.is_schedule_h1),
+    prescription_required: Boolean(m.prescription_required || m.is_prescription_required || m.is_schedule_h1),
     schedule_classification: m.schedule_classification || (m.is_schedule_h1 ? 'SCHEDULE_H1' : 'NONE'),
     cold_chain_required: Boolean(m.cold_chain_required),
     created_at: m.created_at,

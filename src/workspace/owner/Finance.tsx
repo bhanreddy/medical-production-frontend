@@ -72,6 +72,28 @@ function Summary({ scope }: { scope: ScopeData }) {
                 : 'Profit and cash flow include hospital expenses. Revenue and collections cover medical stores only.'}
             </T>
           )}
+          {!!r.unclassified_receipts?.length && (
+            <Section title="Payments awaiting reconciliation">
+              <T>These invoices show money received without a payment method. Collections and net cash flow exclude it until you verify the amount and date.</T>
+              {r.unclassified_receipts.map((item: Row) => (
+                <Line key={item.sale_id} style={{ justifyContent: 'space-between' }}>
+                  <T>{item.invoice_number} · {item.sale_date} · {amount(item.amount_paise)}</T>
+                  <Edit label="Reconcile" title={'Reconcile ' + item.invoice_number}
+                    path="/owner/finance/reconcile" submit="Record verified receipt"
+                    note="Use the bank statement or register. For split payments, enter one verified amount at a time. This leaves the customer balance unchanged."
+                    initial={{ amount_paise: item.amount_paise }}
+                    fields={[
+                      positive('amount_paise', 'Verified amount'),
+                      field('received_on', 'Payment date', 'date', true),
+                      select('tender', 'Payment method', ['CASH','UPI','CARD','BANK_TRANSFER'], true),
+                      field('evidence', 'Statement or register reference', 'text', true, { min: 3, max: 128 }),
+                    ]}
+                    body={(data) => ({ ...data, sale_id: item.sale_id, expected_paise: item.amount_paise })}
+                  />
+                </Line>
+              ))}
+            </Section>
+          )}
           <Split>
             <Section title="Income & expenses">
               <Facts
@@ -100,7 +122,7 @@ function Summary({ scope }: { scope: ScopeData }) {
             <Section title="Cash flow">
               {scope.branch && (
                 <T muted size={12}>
-                  Collections are clinic-wide. Branch filters apply to expenses and payroll liabilities.
+                  Collections reflect the selected branch.
                 </T>
               )}
               <Facts
@@ -124,30 +146,8 @@ function Summary({ scope }: { scope: ScopeData }) {
   );
 }
 
-// The consolidated endpoint repeats the medical aggregate in each medical row.
-// Keep expenses comparable and require a business selection for individual revenue.
 function Comparison({ rows }: { rows: Row[] }) {
-  const multiple = rows.filter((r) => r.business_type === 'MEDICAL').length > 1;
-  return (
-    <>
-      {multiple && <T muted>Select a business above for individual store revenue.</T>}
-      <Records
-        rows={rows}
-        columns={[
-          'name',
-          'business_type',
-          [
-            'Revenue',
-            (b) =>
-              b.revenue_available
-                ? multiple
-                  ? 'Select store'
-                  : amount(b.revenue_paise)
-                : 'Unavailable',
-          ],
-          'expenses_paise',
-        ]}
-      />
-    </>
-  );
+  return <Records rows={rows} columns={['name', 'business_type',
+    ['Revenue', (b) => b.revenue_available ? amount(b.revenue_paise) : 'Unavailable'],
+    'expenses_paise']} />;
 }

@@ -11,10 +11,10 @@
         "buildType": "apk"
       },
       "env": {
-        "EXPO_PUBLIC_SUPABASE_URL": "https://mlbdrcdsalbrpcwyidqw.supabase.co",
-        "EXPO_PUBLIC_SUPABASE_ANON_KEY": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im1sYmRyY2RzYWxicnBjd3lpZHF3Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzAwMzMxOTksImV4cCI6MjA4NTYwOTE5OX0.3aBL2HqQwq3gATaPjQxYWfYvZKAWe4uyz2sc1-5vu10",
-        "EXPO_PUBLIC_API_URL": "https://production-medical-backend-1.onrender.com/api"
-      }
+        "EXPO_NO_DOTENV": "1",
+        "EXPO_PUBLIC_MEDPOS_STAGE": "1"
+      },
+      "environment": "development"
     },
     "preview": {
       "distribution": "internal",
@@ -22,10 +22,10 @@
         "buildType": "apk"
       },
       "env": {
-        "EXPO_PUBLIC_SUPABASE_URL": "https://mlbdrcdsalbrpcwyidqw.supabase.co",
-        "EXPO_PUBLIC_SUPABASE_ANON_KEY": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im1sYmRyY2RzYWxicnBjd3lpZHF3Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzAwMzMxOTksImV4cCI6MjA4NTYwOTE5OX0.3aBL2HqQwq3gATaPjQxYWfYvZKAWe4uyz2sc1-5vu10",
-        "EXPO_PUBLIC_API_URL": "https://production-medical-backend-1.onrender.com/api"
-      }
+        "EXPO_NO_DOTENV": "1",
+        "EXPO_PUBLIC_MEDPOS_STAGE": "1"
+      },
+      "environment": "preview"
     },
     "production": {
       "android": {

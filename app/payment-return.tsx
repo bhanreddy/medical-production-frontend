@@ -5,6 +5,7 @@ import { pendingOrder, verify } from '@/workspace/checkout';
 import { View } from 'react-native';
 import { AuthFrame } from '@/workspace/AuthFrame';
 import { T, Act, Problem } from '@/workspace/ui';
+import { home } from '@/workspace/session';
 import { useJob } from '@/workspace/data';
 export default function PaymentReturn() {
   const { merchantOrderId, merchant_order_id } = useLocalSearchParams<{
@@ -33,7 +34,7 @@ export default function PaymentReturn() {
         }}
       />
     );
-  if (done) return <Redirect href="/dashboard" />;
+  if (done) return <Redirect href={home()} />;
   return (
     <AuthFrame title="Payment confirmation" subtitle="Confirming your subscription payment.">
       <View accessibilityLiveRegion="polite">
@@ -58,7 +59,7 @@ export default function PaymentReturn() {
           <>
             <Problem error={job.error} />
             <Act label="Retry verification" busy={job.pending} onPress={check} />
-            <Act kind="quiet" label="Return to dashboard" onPress={() => router.replace('/dashboard')} />
+            <Act kind="quiet" label="Return to dashboard" onPress={() => router.replace(home())} />
           </>
         ) : (
           <T>Checking your payment securely…</T>

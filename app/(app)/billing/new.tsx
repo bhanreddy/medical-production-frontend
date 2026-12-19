@@ -1,4 +1,10 @@
-import React, { useState } from 'react';
+import { randomUUID } from 'expo-crypto';
+import { useShopAction, useWork } from '@/workspace/work/context';
+import { useAuthStore } from '@/stores/authStore';
+import { useView } from '@/workspace/session';
+import { checkoutJournal } from '@/lib/checkoutJournal';
+import { router } from 'expo-router';
+import React, { useEffect, useState } from 'react';
 import { View, Pressable, Platform } from 'react-native';
 import {
   ScanBarcode,
@@ -26,7 +32,6 @@ import {
   api,
   read,
   keyOf,
-  useRole,
   money,
   useJob,
   useKeys,
@@ -42,7 +47,27 @@ export default function Checkout() {
     { width, phone, c, muted, subtle } = useSpace(),
     small = width < 1024,
     job = useJob(),
-    role = useRole();
+    allow = useShopAction('medical.pos.operate'),
+    canDiscount = useShopAction('medical.approve'),
+    canDispense = useShopAction('medical.dispense');
+  const user = useAuthStore((s) => s.user);
+  const clinic = useView((s) => s.id) || user?.clinicId;
+  const branch = useWork().active?.branch_id;
+  const slot = ['checkout', user?.id, clinic, branch].join('.');
+  const [journal, setJournal] = useState<{ slot: string; key: string | null }>();
+  const [loadError, setLoadError] = useState(false);
+  const [reload, retryLoad] = useState(0);
+  useEffect(() => {
+    let active = true;
+    setLoadError(false);
+    checkoutJournal(slot).then(
+      (key) => { if (active) setJournal({ slot, key }); },
+      () => { if (active) setLoadError(true); },
+    );
+    return () => { active = false; };
+  }, [slot, reload]);
+  const [tender, setTender] = useState<'cash' | 'upi' | 'card'>('cash');
+  const needsRx = cart.items.some(i => i.product.prescriptionRequired);
   const [scanner, scan] = useState(false),
     [code, setCode] = useState(''),
     [seed, refresh] = useState(0);
@@ -64,7 +89,7 @@ export default function Checkout() {
     vpa = shop.data?.upi_vpa || '',
     name = shop.data?.name || 'Medical shop';
   const base = cart.getSubtotal(),
-    pct = Math.min(100, Math.max(0, (Number(discount) || 0) * (unit === '₹' && base ? 100 / base : 1)));
+    pct = !canDiscount ? 0 : Math.min(100, Math.max(0, (Number(discount) || 0) * (unit === '₹' && base ? 100 / base : 1)));
   const items = cart.items.map((i) => ({
     medicine_id: i.product.id,
     batch_id: i.batchId,
@@ -86,6 +111,7 @@ export default function Checkout() {
     limit = Number(customer.data?.credit_limit || 0);
   const reset = () => {
     cart.clearCart();
+    setTender('cash');
     off('');
     pay('');
     find('');
@@ -114,6 +140,7 @@ export default function Checkout() {
           name: p.name,
           genericName: p.composition,
           manufacturer: p.manufacturer,
+          prescriptionRequired: p.prescription_required,
           schedule: p.schedule_classification || '',
         },
         qty: 1,
@@ -126,9 +153,10 @@ export default function Checkout() {
         gstRate: p.gst_rate,
       });
     });
-  const allow = ['OWNER', 'PHARMACIST', 'CASHIER'].includes(role || '');
   const blocked = !allow
     ? 'Your role cannot record sales.'
+    : needsRx && !canDispense ? 'A pharmacist with dispensing permission must complete this sale.'
+    : needsRx && !cart.customerId ? 'Choose the patient with the verified prescription.'
     : !items.length
       ? ''
       : !Number.isFinite(received) ||
@@ -146,6 +174,7 @@ export default function Checkout() {
   const submit = (verified = false) =>
     job.run(
       async () => {
+        if (journal?.slot !== slot || journal.key || !user?.id) throw Error('Check the previous sale first.');
         if (!items.length) throw Error('Add a medicine before confirming.');
         if (blocked) throw Error(blocked);
         if (mode === 'upi' && !verified) {
@@ -157,13 +186,33 @@ export default function Checkout() {
           customer_id: cart.customerId,
           discount: 0,
           payment_mode: mode,
+          ...(credit && received > 0 ? { received_mode: tender } : {}),
           payment_status: credit ? 'credit' : 'paid',
           paid_amount: Math.min(received, due),
           items,
         });
-        const { data } = await api.post('/sales', payload, { 'axios-retry': { retries: 0 } });
-        const id = keyOf(data.data || {});
-        if (!id) throw Error('Sale response incomplete. Check Billing before retrying.');
+        const key = cart.checkoutKey(payload, randomUUID);
+        try {
+          await checkoutJournal(slot, null, key);
+        } catch {
+          retryLoad((v) => v + 1);
+          throw Error('Could not reserve this checkout. Check other tabs and device storage.');
+        }
+        let id: string;
+        try {
+          if (useAuthStore.getState().user?.id !== user.id || useCartStore.getState().checkout?.key !== key)
+            throw Error('The workspace changed.');
+          const { data } = await api.post('/sales', payload, {
+            headers: { 'x-idempotency-key': key },
+            'axios-retry': { retries: 0 },
+          });
+          id = keyOf(data.data || {});
+          if (!id) throw Error('Sale response incomplete.');
+          await checkoutJournal(slot, key, null);
+        } catch (error) {
+          setJournal({ slot, key });
+          throw error;
+        }
         reset();
         void read('/sales/' + id)
           .then(printBill)
@@ -178,6 +227,7 @@ export default function Checkout() {
     highlight(0);
   }
   useKeys((e) => {
+    if (journal?.slot !== slot || journal.key) return;
     if (upi !== 'closed' || clear || scanner || document.querySelector('[aria-modal="true"]')) return;
     if (e.ctrlKey && e.key === 'Enter') {
       e.preventDefault();
@@ -193,6 +243,39 @@ export default function Checkout() {
       }
     }
   });
+  if (journal?.slot !== slot || loadError) return (
+    <Page title="Checking checkout">
+      {loadError && <Problem error="Checkout storage is unavailable. No sale was sent."
+        retry={() => retryLoad((v) => v + 1)} />}
+    </Page>
+  );
+  const interrupted = journal.key;
+  if (interrupted) return (
+    <Page title="Check previous sale">
+      <Panel>
+        <T>Check whether the invoice was saved before taking payment again. An unfinished request will be cancelled.</T>
+        <Problem error={job.error} />
+        <Act label="Check previous sale" testID="recover-sale" busy={job.pending} onPress={() => job.run(async () => {
+          const { data: { data } } = await api.post('/sales/recover', {}, {
+            headers: { 'x-idempotency-key': interrupted },
+            'axios-retry': { retries: 0 },
+          });
+          if (data.status !== 'cancelled' && !(data.status === 'confirmed' && data.id))
+            throw Error('Could not verify the invoice. Check Billing.');
+          if (await checkoutJournal(slot) === interrupted) await checkoutJournal(slot, interrupted, null);
+          useCartStore.setState({ checkout: null });
+          setJournal({ slot, key: null });
+          if (data.status === 'confirmed') {
+            reset();
+            router.replace(('/sales/' + data.id) as never);
+            notify('Invoice saved. No new payment was taken.');
+          } else {
+            notify('No invoice was saved. Review the bill before confirming.', 'info');
+          }
+        })} />
+      </Panel>
+    </Page>
+  );
   const confirm = (
     <Act
       label="Confirm sale"
@@ -382,6 +465,7 @@ export default function Checkout() {
               </T>
               <T>{money(base)}</T>
             </Line>
+            {canDiscount && (
             <Line>
               <T muted>Discount</T>
               <Act
@@ -405,6 +489,7 @@ export default function Checkout() {
                 textAlign="right"
               />
             </Line>
+            )}
             <Line>
               <T muted style={grow}>
                 GST included
@@ -483,6 +568,14 @@ export default function Checkout() {
                 ? 'Leave this blank to put the whole bill on credit.'
                 : 'Leave this blank to collect the full bill.'}
             </T>
+            {credit && received > 0 && (
+              <Line>
+                <T muted>Received by</T>
+                {(['cash', 'upi', 'card'] as const).map(value =>
+                  <Act key={value} compact label={value.toUpperCase()} kind={value === tender ? 'solid' : 'outline'}
+                    onPress={() => setTender(value)} />)}
+              </Line>
+            )}
             {mode === 'cash' && due > 0 && (
               <Line>
                 {Array.from(new Set([due, ...[10, 50, 100, 500].map((x) => Math.ceil(due / x) * x)]))

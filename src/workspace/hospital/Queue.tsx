@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Platform } from 'react-native';
 import { fetch as nativeFetch } from 'expo/fetch';
+import {useWork} from '../work/context';
 import { useQueryClient } from '@tanstack/react-query';
 import { getApiBaseURL } from '@/api/client';
 import { Act, Badge, Dialog, Field, Line, Page, Problem, Status, T, Tabs } from '../ui';
@@ -26,6 +27,8 @@ export function HospitalQueue() {
 }
 
 function QueueBody({ scope }: { scope: HospitalScopeValue }) {
+  const doctor=useWork().active?.permissions.includes('hospital.doctor.operate');
+  const mine=useHospitalQuery<Row[]>('/hospital/doctor-contract/queue',{...scope.params,queue_date:todayIso()},!!doctor,10000);
   const qc = useQueryClient();
   const job = useJob();
   const [date, setDate] = useState(() => todayIso());
@@ -45,7 +48,7 @@ function QueueBody({ scope }: { scope: HospitalScopeValue }) {
         if (!token || !active) return;
         const fetcher = Platform.OS === 'web' ? fetch : nativeFetch;
         const res = await fetcher(`${getApiBaseURL()}/hospital/queue/events`, {
-          headers: { Authorization: `Bearer ${token}`, Accept: 'text/event-stream', 'x-hospital-id': scope.hospitalId },
+          headers: { Authorization: `Bearer ${token}`, Accept: 'text/event-stream', 'x-hospital-id': scope.hospitalId,'x-branch-id':scope.branchId },
           signal: ctrl.signal,
         });
         if (!res.ok || !res.body?.getReader) return;
@@ -67,7 +70,7 @@ function QueueBody({ scope }: { scope: HospitalScopeValue }) {
       active = false;
       ctrl.abort();
     };
-  }, [scope.hospitalId, qc]);
+  }, [scope.hospitalId,scope.branchId,qc]);
 
   const q = useHospitalQuery<Row[]>(
     '/hospital/queue',
@@ -127,6 +130,9 @@ function QueueBody({ scope }: { scope: HospitalScopeValue }) {
           ]}
           inline={(r) => (
             <Line>
+              {doctor&&mine.data?.some(entry=>entry.id===r.id)&&['WAITING','CALLED','IN_CONSULTATION'].includes(r.status)&&
+                <Act compact kind="solid" busy={job.pending} label={r.status==='IN_CONSULTATION'?'Complete consultation':'Start consultation'}
+                onPress={()=>job.run(()=>hospitalWrite('/hospital/queue/'+r.id+(r.status==='IN_CONSULTATION'?'/complete':'/start'),'post'),'Consultation updated.')}/>}
               {r.status === 'WAITING' && (
                 <Act
                   compact

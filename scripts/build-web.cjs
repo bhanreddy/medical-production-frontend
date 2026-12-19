@@ -11,6 +11,12 @@ for (const [name, value] of Object.entries(fallbacks)) {
   if (env[name] === undefined && value !== undefined) env[name] = value;
 }
 
+if (env.VERCEL_ENV === 'preview' || env.EXPO_PUBLIC_MEDPOS_STAGE === '1') {
+  env.EXPO_NO_DOTENV = '1';
+  env.EXPO_PUBLIC_MEDPOS_STAGE = '1';
+  require('./check-stage.cjs').checkStage(env);
+}
+
 const result = spawnSync(
   process.execPath,
   [require.resolve('expo/bin/cli'), 'export', '--clear', '--platform', 'web', ...process.argv.slice(2)],

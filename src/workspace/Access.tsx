@@ -287,7 +287,7 @@ export function Login() {
     <AccessFrame
       title={reset ? 'Forgot password?' : 'Welcome back'}
       subtitle={
-        reset ? 'Enter your email to receive a password reset link.' : 'Sign in to your pharmacy workspace.'
+        reset ? 'Enter your email to receive a password reset link.' : 'Sign in to your assigned workspace.'
       }
     >
       <LoginInput

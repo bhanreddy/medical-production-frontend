@@ -25,7 +25,12 @@ import { Balances, RequestLeave, Requests } from './Leave';
 import { Structure } from './Salaries';
 import { Payments, PayrollFacts, Payslips } from './Payroll';
 
+import { useWork } from '../work/context';
+import { permits } from '../work/policy';
+
 export function MyDay() {
+  const { active } = useWork();
+  const attendance = permits(active, '/employee/attendance');
   const profile = useResource('/employee/profile');
   const { c } = useSpace();
   const p = profile.data,
@@ -51,40 +56,37 @@ export function MyDay() {
                   </Col>
                   <State value={e.status} />
                 </Line>
-                <Clock employee={e} />
+                {attendance && <Clock employee={e} />}
               </Panel>
               <Split>
                 <MyShift />
                 <Section title="Quick links">
-                  <Jump
-                    label="My attendance"
-                    path="/employee/attendance"
-                    detail="Time records and correction requests"
-                  />
-                  <Jump
-                    label="My leave"
-                    path="/employee/leaves"
-                    detail="Request time off and check balances"
-                  />
-                  <Jump
-                    label="My salary"
-                    path="/employee/salary"
-                    detail="Salary structure and payments"
-                  />
-                  <Jump label="My payslips" path="/employee/payslips" detail="Download PDF statements" />
+                  {attendance && (
+                    <Jump
+                      label="My attendance"
+                      path="/employee/attendance"
+                      detail="Time records and correction requests"
+                    />
+                  )}
+                  {permits(active, '/employee/leaves') && (
+                    <Jump
+                      label="My leave"
+                      path="/employee/leaves"
+                      detail="Request time off and check balances"
+                    />
+                  )}
+                  {permits(active, '/employee/salary') && (
+                    <Jump label="My salary" path="/employee/salary" detail="Salary structure and payments" />
+                  )}
+                  {permits(active, '/employee/payslips') && (
+                    <Jump label="My payslips" path="/employee/payslips" detail="Download PDF statements" />
+                  )}
                 </Section>
               </Split>
               <Section title="My profile">
                 <Facts
                   row={e}
-                  keys={[
-                    'email',
-                    'phone',
-                    'address',
-                    'joining_date',
-                    'employment_type',
-                    'emergency_contact',
-                  ]}
+                  keys={['email', 'phone', 'address', 'joining_date', 'employment_type', 'emergency_contact']}
                 />
                 <Records
                   rows={e.assignments}
@@ -227,6 +229,7 @@ export function MyLeave() {
   );
 }
 export function MySalary() {
+  const { active } = useWork();
   const q = useResource('/employee/salary'),
     r = q.data;
   const [tab, set] = useState('Current');
@@ -257,7 +260,9 @@ export function MySalary() {
             <Payments rows={r.payments} self />
           ))}
       </Status>
-      <Jump label="Download my payslips" path="/employee/payslips" />
+      {permits(active, '/employee/payslips') && (
+        <Jump label="Download my payslips" path="/employee/payslips" />
+      )}
     </Page>
   );
 }

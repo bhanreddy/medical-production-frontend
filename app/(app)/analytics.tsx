@@ -40,47 +40,6 @@ async function fetchAnalytics(period: string) {
   };
 }
 
-/** Same shape as API — used when backend is offline or not configured. */
-function mockAnalyticsData() {
-  return {
-    trend: [
-      { date: 'Apr 01', revenue: 11800 },
-      { date: 'Apr 02', revenue: 14200 },
-      { date: 'Apr 03', revenue: 13100 },
-      { date: 'Apr 04', revenue: 16800 },
-      { date: 'Apr 05', revenue: 15400 },
-      { date: 'Apr 06', revenue: 18900 },
-      { date: 'Apr 07', revenue: 17600 },
-    ],
-    perf: [
-      { name: 'Paracetamol 500mg', revenue: 48200 },
-      { name: 'ORS sachets', revenue: 36100 },
-      { name: 'Azithromycin 500', revenue: 29400 },
-      { name: 'Amoxicillin 250', revenue: 22800 },
-      { name: 'Omeprazole 20', revenue: 19200 },
-    ],
-    cust: {
-      customer_segments: { high_value: 14, regular: 52, at_risk: 9, lost: 4 },
-    },
-    inv: {
-      total_inventory_value: 892400,
-      expiry_risk_value: 41800,
-      turnover_ratio: '3.1x',
-      days_of_supply: 27,
-    },
-    pay: {
-      payment_mode_split: { cash: 32, upi: 48, card: 14, due: 6 },
-      outstanding_aging: {
-        d0_7: 11200,
-        d8_30: 7800,
-        d31_60: 2900,
-        d60p: 1200,
-      },
-    },
-    purch: {},
-  };
-}
-
 export default function Analytics() {
   const [period, set] = useState('daily'),
     { c, subtle, width } = useSpace(),
@@ -90,7 +49,7 @@ export default function Analytics() {
     queryFn: () => fetchAnalytics(period),
     retry: 1,
   });
-  const data = q.data ?? (q.isError ? mockAnalyticsData() : null);
+  const data = q.data;
   const { inv, perf, cust, pay, trend, purch } = data || {};
   const max = Math.max(1, ...(perf || []).map((r: Row) => Number(r.revenue) || 0));
   return (
@@ -103,12 +62,12 @@ export default function Analytics() {
           error={
             q.data
               ? 'Last update failed. Displaying cached analytics.'
-              : 'Showing demo analytics. Live data is unavailable.'
+              : 'Live analytics are unavailable. Retry to load your figures.'
           }
           retry={() => q.refetch()}
         />
       )}
-      {!data ? (
+      {!data && q.isError ? null : !data ? (
         <Panel>
           <T>Loading analytics…</T>
         </Panel>

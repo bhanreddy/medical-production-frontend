@@ -7,24 +7,19 @@ import { useListPage, useResource } from './api';
 import { Edit } from './Forms';
 import { Facts, Records, Scope, OptionsFilter, locationFields, type ScopeData } from './Display';
 import { address, phone, email } from './Organization';
+import { choices, field, group, human, multi, repeated, select, toggle } from './model';
 import {
-  availablePermissions,
-  choices,
-  field,
-  group,
-  multi,
-  repeated,
-  rolesByType,
-  select,
-  toggle,
-} from './model';
+  additionalRoles,
+  editAccessFields,
+  editStaffBody,
+  staffLoginBody,
+  staffLoginFields,
+} from './staffLogin';
 
 const employment = ['FULL_TIME', 'PART_TIME', 'CONTRACT', 'CONSULTANT', 'INTERN'];
 const statuses = ['ACTIVE', 'INACTIVE', 'RESIGNED'];
-const identity = [
-  field('full_name', 'Full name', 'text', true, { min: 2 }),
-  phone,
-  email,
+const fullName = field('full_name', 'Full name', 'text', true, { min: 2 });
+const employmentDetails = [
   field('joining_date', 'Joining date', 'date'),
   select('employment_type', 'Employment type', employment),
   address,
@@ -40,16 +35,31 @@ const identity = [
     field('url', 'Document URL', 'text', true),
   ]),
 ];
-function assignment(businesses: Row[], d: Row) {
+export function useRoleOptions() {
+  const q = useResource('/owner/roles');
+  return {
+    HOSPITAL: Object.keys(q.data?.HOSPITAL || {}),
+    MEDICAL: Object.keys(q.data?.MEDICAL || {}),
+  } as Record<string, string[]>;
+}
+function assignment(businesses: Row[], d: Row, rolesByType: Record<string, string[]>, creating = false) {
   const type = businesses.find((r) => r.id === d.business_id)?.business_type;
+  const roles = rolesByType[type] || [];
   return [
     ...locationFields(businesses, d, true),
-    select('role', 'Role', rolesByType[type] || [], true, {
+    select('role', creating ? 'Primary role' : 'Role', roles, true, {
+      clear: ['additional_roles'],
       hint: type ? undefined : 'Select a business first.',
     }),
+    ...(creating ? [additionalRoles(roles, d.role)] : []),
   ];
 }
 export function AddEmployee({ businesses, initial = {} }: { businesses: Row[]; initial?: Row }) {
+  const rolesByType = useRoleOptions();
+  const ownerId = useAuthStore((s) => s.user?.id);
+  const doctor = (d: Row) =>
+    businesses.find((b) => b.id === d.business_id)?.business_type === 'HOSPITAL' &&
+    (d.role === 'DOCTOR' || d.additional_roles?.includes('DOCTOR'));
   return (
     <Edit
       label={initial.role === 'RECEPTIONIST' ? 'Add receptionist' : 'Add employee'}
@@ -58,30 +68,25 @@ export function AddEmployee({ businesses, initial = {} }: { businesses: Row[]; i
       path="/owner/employees"
       initial={initial}
       fields={(d) => [
-        ...assignment(businesses, d),
+        ...assignment(businesses, d, rolesByType, true),
         field('employee_code', 'Employee code'),
-        toggle('invite_auth_user', 'Invite by email'),
-        field('user_id', 'Existing user ID', 'text', false, { when: (r) => !r.invite_auth_user }),
-        ...identity,
-        field('specialization', 'Specialization', 'text', false, { when: (r) => r.role === 'DOCTOR' }),
-        field('registration_number', 'Registration number', 'text', false, {
-          when: (r) => r.role === 'DOCTOR',
-        }),
-        field('consultation_fee_paise', 'Consultation fee', 'money', false, {
-          when: (r) => r.role === 'DOCTOR',
-        }),
+        fullName,
+        phone,
+        ...staffLoginFields(d),
+        field('specialization', 'Specialization', 'text', false, { when: doctor }),
+        field('registration_number', 'Registration number', 'text', false, { when: doctor }),
+        field('consultation_fee_paise', 'Consultation fee', 'money', false, { when: doctor }),
+        ...employmentDetails,
       ]}
-      body={(d) => {
-        if (d.invite_auth_user && !d.email) throw Error('Enter an email to send the invitation.');
-        return d;
-      }}
+      body={(data) => staffLoginBody(data, ownerId)}
       message={(r) =>
-        'Employee added.' +
-        (r.invitation?.sent
-          ? ' Invitation sent.'
-          : r.invitation?.provider_status && r.invitation.provider_status !== 'NOT_REQUESTED'
-            ? ' ' + r.invitation.provider_status
-            : '')
+        r.login_created
+          ? 'Employee added. Login created.'
+          : r.invitation?.sent
+            ? 'Employee added. Invitation sent.'
+            : r.user_id
+              ? 'Employee added. Existing account linked.'
+              : 'Employee added without a login.'
       }
     />
   );
@@ -94,6 +99,7 @@ export function Employees() {
   );
 }
 function Directory({ businesses, location, business }: ScopeData) {
+  const rolesByType = useRoleOptions();
   const [status, filter] = useState(''),
     [role, setRole] = useState(''),
     [search, set] = useState(''),
@@ -131,7 +137,7 @@ function Directory({ businesses, location, business }: ScopeData) {
         />
         <OptionsFilter
           label="Role"
-          options={choices(roles)}
+          options={choices([...roles, 'OWNER'])}
           value={role}
           change={(v) => {
             setRole(v);
@@ -149,7 +155,7 @@ function Directory({ businesses, location, business }: ScopeData) {
           columns={[
             'full_name',
             'employee_code|Code',
-            'primary_role|Role',
+            ['Roles', (r) => (r.roles || [r.primary_role]).map(human).join(', ')],
             'business_name|Business',
             'branch_name|Branch',
             'status',
@@ -166,11 +172,14 @@ function Directory({ businesses, location, business }: ScopeData) {
   );
 }
 export function StaffDetail({ id, businesses }: { id: string; businesses: Row[] }) {
+  const rolesByType = useRoleOptions();
+  const catalogue = useResource('/owner/roles/catalogue');
   const path = '/owner/employees/' + id;
   const [tab, choose] = useState('Profile');
   const user = useAuthStore((s) => s.user?.id);
   const detail = useResource(path),
     r = detail.data;
+  const preview = useResource(path + '/access', undefined, tab === 'Access' && r?.status === 'ACTIVE');
   const history = useResource<Row[]>(path + '/history', undefined, tab === 'History');
   return (
     <Status query={detail}>
@@ -184,12 +193,14 @@ export function StaffDetail({ id, businesses }: { id: string; businesses: Row[] 
                 keys={[
                   'status',
                   'primary_role',
+                  'roles|All roles',
                   'employment_type',
                   'business_name',
                   'branch_name',
                   'joining_date',
                   'phone',
-                  'email',
+                  'email|Contact email',
+                  'login_email|Login email',
                   'address',
                   'emergency_contact',
                   'documents',
@@ -201,16 +212,29 @@ export function StaffDetail({ id, businesses }: { id: string; businesses: Row[] 
                   method="put"
                   kind="solid"
                   path={path}
-                  fields={[
-                    ...identity,
-                    select(
-                      'primary_role',
-                      'Primary role',
-                      rolesByType[r.primary_business_type] || [],
-                      true,
-                    ),
+                  fields={(d) => [
+                    fullName,
+                    phone,
+                    ...editAccessFields(r, rolesByType[r.primary_business_type] || [], d, user),
+                    { ...email, label: 'Contact email' },
+                    ...employmentDetails,
                   ]}
-                  initial={r}
+                  initial={{ ...r, login_email: r.user_id ? r.login_email : r.email }}
+                  note={
+                    r.status !== 'ACTIVE'
+                      ? 'Activate this employee to change roles or login credentials.'
+                      : r.account_role === 'OWNER'
+                        ? 'Owner credentials are protected. Use password recovery to change your own password.'
+                        : undefined
+                  }
+                  body={(data) => editStaffBody(r, data)}
+                  message={(out) =>
+                    out.login_created
+                      ? 'Employee updated. Login created.'
+                      : out.login_updated
+                        ? 'Employee and login updated.'
+                        : 'Employee updated.'
+                  }
                 />
                 <Edit
                   label="Change status"
@@ -242,7 +266,45 @@ export function StaffDetail({ id, businesses }: { id: string; businesses: Row[] 
                   'effective_from',
                   'is_active',
                   'is_primary',
+                  'department',
                 ]}
+                details={(a) => (
+                  <>
+                    <Facts row={a} keys={['role', 'grants', 'denials']} />
+                    {!!a.is_active && (
+                      <Edit
+                        label="Edit assignment access"
+                        method="put"
+                        path={'/owner/assignments/' + a.id}
+                        initial={a}
+                        disabled={!catalogue.data}
+                        fields={[
+                          field('department', 'Department'),
+                          multi(
+                            'grants',
+                            'Additional access',
+                            catalogue.data?.permissions[a.business_type] || [],
+                          ),
+                          multi(
+                            'denials',
+                            'Deny even if granted by another role',
+                            catalogue.data?.permissions[a.business_type] || [],
+                          ),
+                        ]}
+                      />
+                    )}
+                    {!!a.is_active && !a.is_primary && (
+                      <Edit
+                        label="Revoke assignment"
+                        method="put"
+                        danger
+                        path={'/owner/assignments/' + a.id}
+                        body={() => ({ revoke: true })}
+                        note={'Revoke ' + a.role + ' at ' + a.branch_name + '?'}
+                      />
+                    )}
+                  </>
+                )}
               />
               <Line>
                 {['transfer', 'assignments'].map((action) => (
@@ -256,7 +318,7 @@ export function StaffDetail({ id, businesses }: { id: string; businesses: Row[] 
                         : 'Keep existing assignments for ' + r.full_name + '.'
                     }
                     fields={(d) => [
-                      ...assignment(businesses, d),
+                      ...assignment(businesses, d, rolesByType),
                       field('effective_from', 'Effective from', 'date'),
                       field('reason', 'Reason'),
                       ...(action === 'transfer' ? [] : [toggle('is_primary', 'Set as primary')]),
@@ -269,33 +331,53 @@ export function StaffDetail({ id, businesses }: { id: string; businesses: Row[] 
           {tab === 'Access' && (
             <>
               <Facts row={r} keys={['email', 'primary_role', 'custom_permissions']} />
+              {r.status === 'ACTIVE' && (
+                <Status query={preview}>
+                  {preview.data?.workplaces.map((w: Row) => (
+                    <React.Fragment key={w.branch_id}>
+                      <T bold>
+                        {w.name} · {w.branch}
+                      </T>
+                      <Facts row={w} keys={['roles', 'permissions', 'pending|Awaiting credentials']} />
+                    </React.Fragment>
+                  ))}
+                </Status>
+              )}
+              <Edit
+                label="Submit clinical credential"
+                path="/owner/credentials"
+                fields={[
+                  select('privilege', 'Privilege', catalogue.data?.credentials || [], true),
+                  field('registration', 'Registration / verification reference', 'text', true),
+                  field('expires_on', 'Expiry date', 'date', true),
+                ]}
+                body={(d) => ({ ...d, employee_id: id })}
+              />
               <Edit
                 label="Custom permissions"
                 disabled={user === r.user_id}
                 path={'/owner/permissions/employees/' + id}
                 method="put"
                 initial={{ permissions: r.custom_permissions }}
-                fields={[multi('permissions', 'Permissions', availablePermissions(r.primary_role))]}
+                fields={[
+                  multi(
+                    'permissions',
+                    'Permissions',
+                    catalogue.data?.permissions[r.primary_business_type] || [],
+                  ),
+                ]}
               />
               <Edit
                 label="Reset password"
                 danger
-                disabled={!r.email || !r.user_id}
+                disabled={!r.login_email || !r.user_id}
                 path={path + '/password-reset'}
-                note={
-                  'Revoke sessions for ' +
-                  r.full_name +
-                  ' and request a password reset for ' +
-                  r.email +
-                  '?'
-                }
+                note={'Request a password reset for ' + r.full_name + ' at ' + r.login_email + '?'}
                 message={(out) =>
-                  out.delivered
-                    ? 'Reset delivered.'
-                    : 'Reset delivery unconfirmed · ' + out.provider_status
+                  out.delivered ? 'Reset delivered.' : 'Reset delivery unconfirmed · ' + out.provider_status
                 }
               />
-              {(!r.email || !r.user_id) && <T muted>Reset requires a linked account and email.</T>}
+              {(!r.login_email || !r.user_id) && <T muted>Reset requires a linked account and email.</T>}
             </>
           )}
           {tab === 'History' && (
@@ -314,43 +396,92 @@ export function StaffDetail({ id, businesses }: { id: string; businesses: Row[] 
 }
 
 export function Roles() {
-  const [scope, set] = useState('HOSPITAL');
+  const [tab, set] = useState('Medical POS');
+  const scope = tab === 'Medical POS' ? 'MEDICAL' : tab.toUpperCase();
   const q = useResource('/owner/roles');
+  const catalogue = useResource('/owner/roles/catalogue');
+  const options = catalogue.data?.permissions[scope] || [];
   const roles = q.data?.[scope] || {};
-  const roleNames = Array.from(new Set([...Object.keys(roles), ...(rolesByType[scope] || [])]));
+  const roleNames = Object.keys(roles);
+  const create = (r?: Row) => (
+    <Edit
+      key={scope}
+      label={r ? 'Clone role' : 'Create role'}
+      path="/owner/roles"
+      disabled={!catalogue.data || !q.data}
+      note={tab + ' access applies only at assigned branches. Unchecked actions stay disabled.'}
+      message={() => 'Role created. Assign it under Employees.'}
+      kind={r ? 'outline' : 'solid'}
+      initial={{ permissions: r?.permissions.filter((k: string) => options.includes(k)) || [] }}
+      fields={[
+        field('name', 'Role name', 'text', true, { min: 2, max: 50 }),
+        multi('permissions', 'Allowed actions', options),
+      ]}
+      body={(d) => ({ ...d, scope })}
+    />
+  );
   return (
-    <Page title="Roles & permissions" subtitle="Select a business type to review access by role.">
-      <Tabs items={['OWNER', 'HOSPITAL', 'MEDICAL']} value={scope} onChange={set} />
+    <Page
+      title="Roles & permissions"
+      subtitle="Choose a role here, then assign it to a branch under Employees."
+    >
+      <Line style={{ justifyContent: 'space-between' }}>
+        <Tabs items={['Medical POS', 'Hospital', 'Owner']} value={tab} onChange={set} />
+        {scope !== 'OWNER' && create()}
+      </Line>
+      {scope === 'OWNER' ? (
+        <T muted>
+          Owners manage the organization. Add staff roles to the same login to work at an assigned branch.
+        </T>
+      ) : (
+        <Status query={catalogue} />
+      )}
       <Status query={q}>
         <Records
+          key={scope}
           rows={roleNames.map((role) => ({ id: role, role, permissions: [], ...roles[role] }))}
           columns={[
-            'role',
+            ['Role', (r) => human(r.role)],
             ['Permissions', (r) => r.permissions.length],
             [
               'Source',
-              (r) => (r.customized ? 'Customized' : roles[r.role] ? 'Default' : 'Unconfigured'),
+              (r) =>
+                catalogue.data?.custom.some((a: Row) => a.business_scope === scope && a.code === r.role)
+                  ? 'Custom role'
+                  : r.customized
+                    ? 'Edited template'
+                    : 'Built-in',
             ],
           ]}
           action="Review"
-          title={(r) => r.role + ' · ' + scope}
+          title={(r) => human(r.role) + ' · ' + tab}
           details={(r) => (
             <>
               <Facts row={r} keys={['permissions']} />
               {r.role === 'OWNER' && (
-                <T muted>
-                  Prescribing and unrestricted clinical records are excluded from owner access.
-                </T>
+                <T muted>Prescribing and unrestricted clinical records are excluded from owner access.</T>
               )}
-              <Edit
-                label="Edit permissions"
-                path={'/owner/roles/' + scope + '/' + r.role}
-                initial={r}
-                method="put"
-                kind="solid"
-                note={'This change applies to every ' + r.role + ' in ' + scope + '.'}
-                fields={[multi('permissions', 'Allowed actions', availablePermissions(r.role))]}
-              />
+              {scope !== 'OWNER' && create(r)}
+              {catalogue.data?.custom.some((a: Row) => a.business_scope === scope && a.code === r.role) && (
+                <Edit
+                  danger
+                  label="Archive role"
+                  note={'Archive ' + r.role + '?'}
+                  path={'/owner/roles/' + scope + '/' + r.role + '/archive'}
+                />
+              )}
+              {scope !== 'OWNER' && r.role !== 'CLINICAL_LEAD' && (
+                <Edit
+                  disabled={!catalogue.data}
+                  label="Edit permissions"
+                  path={'/owner/roles/' + scope + '/' + r.role}
+                  initial={r}
+                  method="put"
+                  kind="solid"
+                  note={'This change applies to every ' + r.role + ' in ' + scope + '.'}
+                  fields={[multi('permissions', 'Allowed actions', options)]}
+                />
+              )}
             </>
           )}
         />

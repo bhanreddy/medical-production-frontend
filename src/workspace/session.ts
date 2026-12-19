@@ -6,6 +6,7 @@ import { queryClient } from '@/api/queryClient';
 import { setClinicContext } from '@/api/client';
 import { SecureStorage } from '@/lib/secureStorage';
 import { useAuthStore } from '@/stores/authStore';
+import { accountHome } from './work/policy';
 import { useCartStore } from '@/stores/cartStore';
 import { createClient, type Session } from '@supabase/supabase-js';
 import 'react-native-url-polyfill/auto';
@@ -51,10 +52,7 @@ export function paymentDestination(value?: string) {
   };
 }
 export function home() {
-  if (useAuthStore.getState().user?.role === 'RECEPTIONIST') return '/hospital';
-  return useAuthStore.getState().user?.role === 'SUPER_ADMIN' && !useView.getState().id
-    ? '/admin/dashboard'
-    : '/dashboard';
+  return accountHome(useAuthStore.getState().user?.role, !!useView.getState().id);
 }
 export async function restore() {
   const auth = useAuthStore.getState();
@@ -123,10 +121,12 @@ export async function startSession(session: Session, remember = true) {
     await SecureStorage.saveUser(account);
     useAuthStore.setState({
       user: account,
+      workplaceId: undefined,
       token: access_token,
       isBooting: false,
       isAuthenticated: true,
-      locked: false,
+      locked: Platform.OS!=='web',
+      canEnrollPin: Platform.OS!=='web',
       restoreError: false,
     });
   } catch (e) {

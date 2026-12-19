@@ -74,7 +74,9 @@ export function useCreateReturn() {
 
   return useMutation({
     mutationFn: salesApi.createReturn,
-    onSuccess: () => {
+    onSuccess: (_, input) => {
+      for (const key of [['sale',input.saleId],['invoice',input.saleId],['directory','sales'],['customer'],['customers'],['dashboard']])
+        qc.invalidateQueries({ queryKey: key });
       qc.invalidateQueries({ queryKey: ['sales'] });
       qc.invalidateQueries({ queryKey: ['medicines'] });
       addToast('Return processed successfully', 'success');

@@ -1,41 +1,13 @@
 import type { Row } from '../data';
 import { isDay } from '../dates';
 
-// The finance service includes expenses but has no hospital revenue feed yet.
+// Keep older server responses explicit when a hospital feed is unavailable.
 export function revenueCoverage(businesses: Row[], selected?: Row, hospitalRevenueAvailable = false) {
   const scope = selected ? [selected] : businesses;
   if (hospitalRevenueAvailable || !scope.some((b) => b.business_type === 'HOSPITAL')) return 'full';
   return scope.some((b) => b.business_type === 'MEDICAL') ? 'partial' : 'unavailable';
 }
 
-export function canUseMedical(role: string | undefined, employee?: Row, error?: unknown) {
-  if (!role || role === 'RECEPTIONIST') return false;
-  // A legacy POS user can have no centralized staff record.
-  if (error) return (error as { response?: { status: number } }).response?.status === 404;
-  if (!employee) return false;
-  return (
-    employee.status === 'ACTIVE' &&
-    (employee.primary_business_type === 'MEDICAL' ||
-      employee.assignments?.some((a: Row) => a.is_active && a.business_type === 'MEDICAL') === true)
-  );
-}
-
-export const rolesByType: Record<string, string[]> = {
-  HOSPITAL: ['RECEPTIONIST', 'DOCTOR', 'OWNER'],
-  MEDICAL: [
-    'PHARMACIST',
-    'STORE_MANAGER',
-    'CASHIER',
-    'ADMIN',
-    'ORG_ADMIN',
-    'HQ_PROCUREMENT',
-    'REGIONAL_MANAGER',
-    'DOCTOR',
-    'STAFF',
-    'VIEWER',
-    'OWNER',
-  ],
-};
 export const days = ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY', 'SUNDAY'];
 export const modes = ['CASH', 'UPI', 'BANK_TRANSFER'];
 export const attendanceStates = [
@@ -54,37 +26,6 @@ export const nextStage: Record<string, string> = {
   REVIEWED: 'approve',
   APPROVED: 'finalize',
 };
-export const permissionKeys = [
-  'owner.dashboard.read',
-  'owner.businesses.manage',
-  'owner.branches.manage',
-  'owner.employees.manage',
-  'owner.roles.manage',
-  'owner.attendance.manage',
-  'owner.leaves.manage',
-  'owner.payroll.manage',
-  'owner.finance.read',
-  'owner.finance.write',
-  'owner.reports.export',
-  'owner.settings.manage',
-  'hospital.config.manage',
-  'hospital.doctors.manage',
-  'hospital.reception.operate',
-  'hospital.doctor.operate',
-  'medical.pos.operate',
-  'medical.inventory.manage',
-  'medical.procurement.manage',
-  'medical.reports.read',
-  'clinical.prescribe',
-  'clinical.patient_records_unrestricted',
-  'self.profile.read',
-  'self.attendance.mark',
-  'self.leaves.request',
-  'self.salary.read',
-  'self.payslip.download',
-];
-export const availablePermissions = (role: string) =>
-  permissionKeys.filter((key) => role !== 'OWNER' || !key.startsWith('clinical.'));
 export function paise(input: string, signed = false) {
   if (!/^-?\d+(\.\d{1,2})?$/.test(input) || (!signed && input.startsWith('-')))
     throw Error('Enter rupees with up to two decimal places.');
@@ -132,6 +73,7 @@ export type Kind =
   | 'time'
   | 'datetime'
   | 'email'
+  | 'password'
   | 'toggle'
   | 'multi'
   | 'select'
@@ -145,6 +87,7 @@ export type Spec = {
   kind: Kind;
   required?: boolean;
   options?: Option[];
+  collapsible?: boolean;
   fields?: Spec[];
   when?: (draft: Row) => boolean;
   min?: number;
@@ -250,7 +193,8 @@ export function payload(fields: Spec[], draft: Row, original: Row = {}): Row {
   const out: Row = {};
   for (const f of fields) {
     if (f.when && !f.when(draft)) continue;
-    const v = typeof draft[f.key] === 'string' ? draft[f.key].trim() : draft[f.key];
+    const raw = draft[f.key];
+    const v = typeof raw === 'string' && f.kind !== 'password' ? raw.trim() : raw;
     try {
       if (v == null || v === '' || (Array.isArray(v) && v.length === 0 && f.required)) {
         if (f.required) throw Error('Required.');

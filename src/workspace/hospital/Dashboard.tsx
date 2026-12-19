@@ -1,5 +1,7 @@
 import React from 'react';
 import { Page, Panel, Status, T, Line, Col, Badge, grow, useSpace } from '../ui';
+import { permits } from '../work/policy';
+import { useWork } from '../work/context';
 import { Stats } from '../Metrics';
 import { amount } from '../owner/model';
 import { Facts, Jump, Records, Section, Split } from '../owner/Display';
@@ -17,6 +19,8 @@ export function ReceptionDashboard() {
 
 function DashboardBody({ scope }: { scope: HospitalScopeValue }) {
   const { c } = useSpace();
+  const { active } = useWork();
+  const allowed = (path: string) => permits(active, '/hospital/' + path);
   const q = useHospitalQuery('/hospital/reception/dashboard', scope.params, Boolean(scope.hospitalId), 20_000);
   const d = q.data;
   const p = d?.patient_statistics;
@@ -34,7 +38,7 @@ function DashboardBody({ scope }: { scope: HospitalScopeValue }) {
               ['Registered today', p?.registered_in_period ?? 0, `${p?.new_patients ?? 0} new · ${p?.returning_patients ?? 0} returning`],
               ['Waiting in queue', p?.waiting_for_consultation ?? 0, `${p?.in_consultation ?? 0} in consultation`],
               ['Completed visits', p?.completed_consultations ?? 0, `${p?.total_visits ?? 0} total visits`],
-              ['Net collections', amount(col?.net_collections_paise), `${amount(col?.pending_consultation_payments_paise)} pending`],
+              ...(allowed('collections') ? [['Net collections', amount(col?.net_collections_paise), `${amount(col?.pending_consultation_payments_paise)} pending`] as [string,string,string]] : []),
             ]}
           />
           <Split>
@@ -91,7 +95,7 @@ function DashboardBody({ scope }: { scope: HospitalScopeValue }) {
                 ]}
               />
             </Section>
-            <Section title="Collections breakdown">
+            {allowed('collections') && <Section title="Collections breakdown">
               <Panel style={{ backgroundColor: c.background }}>
                 <Line>
                   <Col style={grow}>
@@ -121,13 +125,13 @@ function DashboardBody({ scope }: { scope: HospitalScopeValue }) {
                 columns={['name|Receptionist', 'count|Receipts', 'total_display|Collected']}
               />
               <Jump path="/hospital/collections" label="Daily collections & closing" detail="Reconcile cash drawer and review breakdowns" />
-            </Section>
+            </Section>}
           </Split>
           <Split>
             <Jump path="/hospital/patients" label="Patient registration & search" detail="Register new patients or open visit history" />
-            <Jump path="/hospital/queue" label="Live queue & tokens" detail="Issue tokens, call next, skip, recall, or transfer" />
-            <Jump path="/hospital/billing" label="Consultation billing" detail="Generate invoices, record payments, and print receipts" />
-            <Jump path="/hospital/reports" label="Hospital reports" detail="Export 19 operational reports (CSV, XLSX, PDF)" />
+            {allowed('queue') && <Jump path="/hospital/queue" label="Live queue & tokens" detail="Issue tokens, call next, skip, recall, or transfer" />}
+            {allowed('billing') && <Jump path="/hospital/billing" label="Consultation billing" detail="Generate invoices, record payments, and print receipts" />}
+            {allowed('reports') && <Jump path="/hospital/reports" label="Hospital reports" detail="Review hospital activity and collections" />}
           </Split>
         </>
       )}

@@ -41,10 +41,16 @@ export function getApiBaseURL(): string {
 
 const baseURL = getApiBaseURL();
 let viewClinic = '';
+let chosenBranch='';
+export function selectBranch(id:string){
+  if(chosenBranch!==id)contextVersion++;
+  chosenBranch=id;
+}
 let contextVersion = 0;
 export function setClinicContext(id: string) {
   if (viewClinic !== id) contextVersion++;
   viewClinic = id;
+  selectBranch('');
 }
 
 /* ─── Instance ──────────────────────────────────────── */
@@ -68,6 +74,7 @@ apiClient.interceptors.request.use(
     const token = await SecureStorage.getAccessToken();
     if (currentClinic !== contextVersion) throw new axios.CanceledError('Clinic changed.');
     config._clinicVersion = currentClinic;
+    if(chosenBranch&&!/^\/?(auth|owner|admin|superadmin)(\/|$)/.test(config.url||''))config.headers['x-branch-id']=chosenBranch;
     if (viewClinic) config.headers['x-impersonate-clinic'] = viewClinic;
     else delete config.headers['x-impersonate-clinic'];
     if (expected !== SecureStorage.getRevision()) throw new axios.CanceledError('Session changed.');

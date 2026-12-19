@@ -14,6 +14,7 @@ type FestivalPoster = {
 
 // Android emulators reach the dev machine via 10.0.2.2 — rewrite to loopback on web.
 function resolveSuperAdminApiUrl(): string {
+  if (process.env.EXPO_PUBLIC_MEDPOS_STAGE === '1') return '';
   const primary = (process.env.EXPO_PUBLIC_SUPERADMIN_API_URL || '').trim();
   const resolved = Platform.OS === 'web'
     ? primary.replace(/10\.0\.2\.2/g, '127.0.0.1').replace(/10\.0\.3\.2/g, '127.0.0.1')
@@ -38,7 +39,7 @@ export function FestivalPosterGate() {
   const [poster, setPoster] = useState<FestivalPoster | null>(null);
 
   useEffect(() => {
-    if (!userId) return;
+    if (!userId || !SUPERADMIN_API_URL) return;
     let mounted = true;
 
     (async () => {

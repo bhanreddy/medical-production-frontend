@@ -13,6 +13,9 @@ interface User {
 }
 
 interface AuthState {
+  // In memory only. Navigation may remount the workspace between screens.
+  workplaceId?: string;
+  canEnrollPin?: boolean;
   locked: boolean;
   unlock: () => void;
   token: string | null;
@@ -37,8 +40,9 @@ type AuthStore = AuthState & AuthActions;
 /* ─── Store ─────────────────────────────────────────── */
 
 export const useAuthStore = create<AuthStore>((set) => ({
+  canEnrollPin: false,
   locked: false,
-  unlock: () => set({ locked: false }),
+  unlock: () => set({ locked: false, canEnrollPin:false }),
   token: null,
   user: null,
   isAuthenticated: false,
@@ -97,6 +101,8 @@ export const useAuthStore = create<AuthStore>((set) => ({
     set({
       token: null,
       user: null,
+      workplaceId: undefined,
+      canEnrollPin: false,
       locked: false,
       isAuthenticated: false,
       restoreError: false,

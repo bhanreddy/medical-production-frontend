@@ -3,7 +3,10 @@ import { useGet, type Row } from '@/workspace/data';
 export default function Staff() {
   const users = useGet<Row[]>('/clinics/users');
   return (
-    <Page title="Staff & access" subtitle="People assigned to your pharmacy and their current access.">
+    <Page
+      title="Staff & access"
+      subtitle="Login accounts at this pharmacy. The owner manages roles and branch access under Employees."
+    >
       <Status query={users}>
         <Panel>
           <Table
@@ -12,7 +15,7 @@ export default function Staff() {
             columns={[
               ['Name', (r) => r.full_name || 'Unnamed staff member'],
               ['Phone', (r) => r.phone],
-              ['Role', (r) => r.role],
+              ['Login type', (r) => r.role],
               [
                 'Status',
                 (r) => (

@@ -1,3 +1,4 @@
+import {useWork} from '../work/context';
 import React, { useState } from 'react';
 import { Download } from 'lucide-react-native';
 import { Act, Line, Page, Status, T, Tabs } from '../ui';
@@ -109,11 +110,11 @@ function ReportsBody({
           if (found) setReportKey(found.key);
         }}
       />
-      <Line>
+      {useWork().active?.permissions.includes('hospital.reports.export')&&<Line>
         <Act label="Export CSV" icon={Download} kind="outline" onPress={() => exportFile('csv')} />
         <Act label="Export Excel" icon={Download} kind="outline" onPress={() => exportFile('xlsx')} />
         <Act label="Export PDF" icon={Download} kind="solid" onPress={() => exportFile('pdf')} />
-      </Line>
+      </Line>}
       <Status query={q}>
         {q.data && (
           <Records

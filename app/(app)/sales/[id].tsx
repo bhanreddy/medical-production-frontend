@@ -1,3 +1,5 @@
+import { randomUUID } from 'expo-crypto';
+import { useShopAction } from '@/workspace/work/context';
 import { AppText as Text } from '@/components/ui/AppText';
 import { WorkspaceHeader, WorkspaceCard } from '@/components/ui/Workspace';
 import { ResponsiveGrid } from '@/components/ui/ResponsiveGrid';
@@ -27,8 +29,10 @@ export default function SaleDetailScreen() {
   const { data: sale, isLoading } = useSale(id as string);
   const { data: invoiceData, isLoading: isLoadingInvoice, refetch: refetchInvoice } = useInvoice(id as string);
   const createReturn = useCreateReturn();
+  const canApprove = useShopAction('medical.approve');
 
   const [returnQtys, setReturnQtys] = useState<Record<string, number>>({});
+  const returnRequest = useRef<{ body: string; key: string } | null>(null);
   const returnSheetRef = useRef<GorhomBottomSheet>(null);
 
   const handlePrint = async () => {
@@ -72,7 +76,9 @@ export default function SaleDetailScreen() {
     }
 
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    createReturn.mutate({ saleId: id as string, items }, {
+    const body = JSON.stringify([id,items]);
+    if (returnRequest.current?.body !== body) returnRequest.current = { body,key:randomUUID() };
+    createReturn.mutate({ saleId: id as string, items, requestId:returnRequest.current.key }, {
       onSuccess: () => {
         returnSheetRef.current?.collapse();
         if (router.canGoBack()) {
@@ -92,7 +98,8 @@ export default function SaleDetailScreen() {
     );
   }
 
-  const isReturn = sale.paymentStatus?.toLowerCase() === 'returned';
+  const isReturn = sale.isReturn;
+  const available = sale.items.filter(item => item.saleItemId && item.returnableQuantity > 0);
 
   return (
     <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
@@ -128,13 +135,13 @@ export default function SaleDetailScreen() {
           <Text style={styles.sectionTitle}>Itemized Details</Text>
           <WorkspaceCard style={[styles.card, { backgroundColor: theme.colors.surface, ...theme.shadow.card, paddingVertical: 8 }]}>
              {sale.items.map((item, idx) => (
-                <View key={`${item.medicineId}-${idx}`} style={[styles.itemRow, idx !== sale.items.length - 1 && styles.borderBottom]}>
+                <View key={`${item.saleItemId}-${idx}`} style={[styles.itemRow, idx !== sale.items.length - 1 && styles.borderBottom]}>
                    <View style={styles.rowBetween}>
                      <Text style={{ fontFamily: theme.typography.family.semiBold, fontSize: 15, color: theme.colors.text.primary, flex: 1 }}>{item.medicineName}</Text>
                      <Text style={{ fontFamily: theme.typography.family.bold, fontSize: 15, color: theme.colors.text.primary }}>{formatCurrency(item.total)}</Text>
                    </View>
                    <Text style={{ color: theme.colors.text.secondary, fontSize: 12, marginTop: 2 }}>
-                     {item.quantity} × {formatCurrency(item.mrp)} {item.discount > 0 ? `(-${formatCurrency(item.discount)} disc)` : ''}
+                     {item.quantity} × {formatCurrency(item.mrp)} {item.discount > 0 ? `(-${item.discount}% disc)` : ''}
                    </Text>
                    {item.gstRate > 0 && (
                      <Text style={{ color: theme.colors.text.tertiary, fontSize: 11, marginTop: 2 }}>Inc. GST @ {item.gstRate}%</Text>
@@ -177,7 +184,8 @@ export default function SaleDetailScreen() {
                    <Text style={{ color: theme.colors.text.primary, fontFamily: theme.typography.family.medium }}>{sale.paymentMode || 'Cash'}</Text>
                 </View>
                 <Text style={{ color: theme.colors.text.primary, fontFamily: theme.typography.family.semiBold, fontSize: 16 }}>
-                  Paid: {formatCurrency(sale.grandTotal)}
+                  {isReturn ? 'Refunded' : 'Paid'} {formatCurrency(sale.paidAmount)}
+                  {sale.balanceDue > 0 && ' · Balance ' + formatCurrency(sale.balanceDue)}
                 </Text>
              </View>
           </WorkspaceCard>
@@ -187,10 +195,10 @@ export default function SaleDetailScreen() {
 
        {/* Sticky Actions */}
        <View style={[styles.actionsFooter, { backgroundColor: theme.colors.surface, borderTopColor: theme.colors.border, paddingBottom: insets.bottom || 16 }]}>
-          <TouchableOpacity style={[styles.actionBtnOutline, { borderColor: theme.colors.danger }]} onPress={() => returnSheetRef.current?.expand()}>
+          {canApprove && !isReturn && available.length > 0 && <TouchableOpacity style={[styles.actionBtnOutline, { borderColor: theme.colors.danger }]} onPress={() => returnSheetRef.current?.expand()}>
             <Ionicons name="return-down-back" size={18} color={theme.colors.danger} />
             <Text style={{ color: theme.colors.danger, fontFamily: theme.typography.family.semiBold, marginLeft: 6 }}>Return Items</Text>
-          </TouchableOpacity>
+          </TouchableOpacity>}
           <TouchableOpacity 
             style={[styles.actionBtnSolid, { backgroundColor: theme.colors.primary, opacity: isLoadingInvoice ? 0.7 : 1 }]} 
             onPress={handlePrint}
@@ -210,20 +218,20 @@ export default function SaleDetailScreen() {
          <ScrollView style={{ padding: 16 }}>
             <Text style={{ color: theme.colors.text.secondary, marginBottom: 16 }}>Select the quantities of items the customer is returning.</Text>
             
-            {sale.items.map((item, idx) => (
-              <View key={`ret-${item.medicineId}-${idx}`} style={[styles.returnItemRow, { borderBottomColor: theme.colors.border }]}>
+            {available.map((item, idx) => (
+              <View key={`ret-${item.saleItemId}-${idx}`} style={[styles.returnItemRow, { borderBottomColor: theme.colors.border }]}>
                  <View style={{ flex: 1 }}>
                    <Text style={{ color: theme.colors.text.primary, fontFamily: theme.typography.family.medium }}>{item.medicineName}</Text>
-                   <Text style={{ color: theme.colors.text.secondary, fontSize: 12 }}>Max return: {item.quantity}</Text>
+                   <Text style={{ color: theme.colors.text.secondary, fontSize: 12 }}>{item.batchNumber} · Max return {item.returnableQuantity}</Text>
                  </View>
                  <View style={[styles.stepper, { borderColor: theme.colors.border }]}>
-                   <TouchableOpacity style={styles.stepBtn} onPress={() => handleDecrementReturn(item.medicineId)}>
+                   <TouchableOpacity accessibilityLabel="Decrease return quantity" style={styles.stepBtn} onPress={() => handleDecrementReturn(item.saleItemId)}>
                      <Ionicons name="remove" size={18} color={theme.colors.text.primary} />
                    </TouchableOpacity>
                    <Text style={{ fontSize: 16, fontFamily: theme.typography.family.semiBold, marginHorizontal: 12 }}>
-                     {returnQtys[item.medicineId] || 0}
+                     {returnQtys[item.saleItemId] || 0}
                    </Text>
-                   <TouchableOpacity style={styles.stepBtn} onPress={() => handleIncrementReturn(item.medicineId, item.quantity)}>
+                   <TouchableOpacity accessibilityLabel="Increase return quantity" style={styles.stepBtn} onPress={() => handleIncrementReturn(item.saleItemId, item.returnableQuantity)}>
                      <Ionicons name="add" size={18} color={theme.colors.text.primary} />
                    </TouchableOpacity>
                  </View>

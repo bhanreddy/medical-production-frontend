@@ -1,3 +1,4 @@
+import { useShopAction } from '@/workspace/work/context';
 import { useState, useEffect } from 'react';
 import { Image, Platform, ScrollView } from 'react-native';
 import type { DocumentPickerAsset } from 'expo-document-picker';
@@ -21,7 +22,7 @@ import {
   go,
   Pager,
 } from '@/workspace/ui';
-import { useJob, useGet, useRole, api, keyOf, date, type Row } from '@/workspace/data';
+import { useJob, useGet, api, keyOf, date, type Row } from '@/workspace/data';
 import { pick } from '@/workspace/files';
 import { MedicineSearch } from '@/workspace/MedicineSearch';
 function Original({ fileKey }: { fileKey: string }) {
@@ -218,7 +219,7 @@ export default function Prescriptions() {
     job = useJob();
   const queue = useGet('/prescriptions', { status: status === 'ALL' ? undefined : status, page, limit: 25 }),
     rx = useGet('/prescriptions/' + id, undefined, !!id);
-  const can = ['OWNER', 'PHARMACIST', 'SUPER_ADMIN'].includes(useRole() || '');
+  const can = useShopAction('medical.dispense');
   const upload = () =>
     job.run(
       async () => {

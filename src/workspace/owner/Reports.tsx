@@ -5,7 +5,7 @@ import { Act, Line, Page, Panel, Status, T, Tabs } from '../ui';
 import { type Row } from '../data';
 import { useResource } from './api';
 import { Picker } from './Forms';
-import { choices, nextStage, revenueCoverage } from './model';
+import { choices, nextStage } from './model';
 import { EmployeeFilter, Export, Facts, OptionsFilter, Records, Scope, options } from './Display';
 
 export const reports: Record<string, Record<string, string>> = {
@@ -56,27 +56,7 @@ function Catalog({ category }: { category: string }) {
           key === 'medical-summary' ? 'MEDICAL' : key === 'hospital-summary' ? 'HOSPITAL' : undefined
         }
       >
-        {(scope) =>
-          key === 'revenue' &&
-          !scope.business &&
-          scope.businesses.filter((b) => b.business_type === 'MEDICAL').length > 1 ? (
-            <T>
-              Select a business for accurate revenue. The server combines medical sales across stores in
-              the unfiltered report.
-            </T>
-          ) : (
-            <>
-              {['profit-loss', 'consolidated'].includes(key) &&
-                revenueCoverage(scope.businesses, scope.business) !== 'full' && (
-                  <T muted>
-                    Hospital revenue is unavailable. Reports and exports include hospital expenses and
-                    exclude hospital revenue.
-                  </T>
-                )}
-              <Filters report={key} params={scope.params} />
-            </>
-          )
-        }
+        {(scope) => <Filters report={key} params={scope.params} />}
       </Scope>
     </>
   );

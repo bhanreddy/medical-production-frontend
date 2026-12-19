@@ -1,13 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Image, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import {
-  ArrowLeftRight,
+  type LucideIcon,
   ChevronDown,
   ChevronRight,
   LogOut,
   PanelLeftClose,
   PanelLeftOpen,
-  Store,
+  MapPin,
   X,
 } from 'lucide-react-native';
 import { radius, spacing, typography } from '@/theme';
@@ -23,7 +23,6 @@ type ItemProps = {
   compact?: boolean;
   onPress: () => void;
   group?: boolean;
-  switcher?: boolean;
 };
 
 export function NavigationItem({
@@ -33,7 +32,6 @@ export function NavigationItem({
   compact,
   onPress,
   group,
-  switcher,
 }: ItemProps) {
   const { c, subtle, muted, small, wide } = useSpace();
   const touch = !wide || Platform.OS !== 'web';
@@ -49,21 +47,20 @@ export function NavigationItem({
         ...styles.row,
         ...(touch && styles.touch),
         ...(compact && styles.railItem),
-        ...(switcher && { borderWidth: 1, borderColor: c.border }),
-        backgroundColor: selected ? c.primaryLight : switcher ? subtle : c.surface,
+        backgroundColor: selected ? c.primaryLight : c.surface,
       }}
-      activeStyle={{ backgroundColor: selected || switcher ? c.primaryLight : subtle }}
+      activeStyle={{ backgroundColor: selected ? c.primaryLight : subtle }}
     >
       {(over) => (
         <>
           {selected && <View style={[styles.marker, { backgroundColor: c.primary }]} />}
           <Icon
             size={compact ? 20 : 18}
-            color={selected || over || switcher ? c.primary : muted}
+            color={selected || over ? c.primary : muted}
             strokeWidth={selected ? 2.3 : 1.8}
           />
           <T
-            bold={selected || switcher}
+            bold={selected}
             color={selected ? c.primary : c.text.primary}
             size={compact ? typography.size.xs : touch ? typography.size.base : typography.size.sm}
             style={compact ? styles.caption : grow}
@@ -75,7 +72,6 @@ export function NavigationItem({
               <ChevronRight size={12} color={muted} />
             </View>
           )}
-          {!compact && switcher && <ArrowLeftRight size={16} color={muted} />}
           {!compact && !!key && !small && Platform.OS === 'web' && (
             <View style={[styles.key, { borderColor: c.border, backgroundColor: c.surface }]}>
               <T mono size={typography.size.xs} color={selected ? c.primary : muted}>
@@ -95,7 +91,9 @@ type SidebarProps = {
   logo?: string;
   userName?: string;
   groups: Groups;
-  workspaceLinks?: Nav[];
+  icon: LucideIcon;
+  roleLabel: string;
+  choosePlace?: () => void;
   selected?: string;
   compact: boolean;
   drawer: boolean;
@@ -111,7 +109,9 @@ export function Sidebar({
   logo,
   userName,
   groups,
-  workspaceLinks,
+  icon: WorkspaceIcon,
+  roleLabel,
+  choosePlace,
   selected,
   compact,
   homePath,
@@ -121,8 +121,14 @@ export function Sidebar({
   drawer,
 }: SidebarProps) {
   const { c, muted, subtle, wide } = useSpace();
-  const [folded, fold] = useState<string[]>([]);
   const currentGroup = groups.find(([, links]) => links.some((item) => item[1] === selected))?.[0];
+  // Keep the main destinations visible. Expand the section containing a deep link.
+  const [folded, fold] = useState<string[]>(() => {
+    const longMenu = groups.flatMap(([, links]) => links).length > 12;
+    return groups
+      .filter(([title], i) => i > 0 && title !== currentGroup && (title === 'Personal' || longMenu))
+      .map(([title]) => title);
+  });
   useEffect(() => {
     // Reveal the destination after a shortcut, search or browser history change.
     if (currentGroup)
@@ -170,7 +176,7 @@ export function Sidebar({
             <Image source={{ uri: logo }} style={styles.logo} />
           ) : (
             <View style={[styles.logo, { backgroundColor: c.primary }]}>
-              <Store size={20} color={c.text.inverse} />
+              <WorkspaceIcon size={20} color={c.text.inverse} />
             </View>
           )}
           {!compact && (
@@ -178,7 +184,7 @@ export function Sidebar({
               <T bold lines={1}>
                 {shop}
               </T>
-              <T muted size={typography.size.xs}>
+              <T muted size={typography.size.xs} lines={1}>
                 {subtitle}
               </T>
             </View>
@@ -193,11 +199,24 @@ export function Sidebar({
           <Toggle size={19} color={muted} />
         </Interaction>
       </View>
-      {workspaceLinks && workspaceLinks.length > 0 && (
-        <View style={compact ? styles.railSwitch : styles.switcher}>
-          {workspaceLinks.map((wl) => (
-            <NavigationItem key={wl[1]} item={wl} compact={compact} onPress={dismiss} switcher />
-          ))}
+      {choosePlace && (
+        <View style={compact ? styles.railContent : styles.location}>
+          <Interaction
+            label="Choose workplace"
+            onPress={choosePlace}
+            style={compact ? styles.railItem : { ...styles.row, ...styles.touch }}
+            activeStyle={{ backgroundColor: subtle }}
+          >
+            <MapPin size={18} color={muted} />
+            <T
+              bold
+              size={compact ? typography.size.xs : typography.size.sm}
+              style={compact ? styles.caption : grow}
+            >
+              {compact ? 'Location' : 'Choose workplace'}
+            </T>
+            {!compact && <ChevronDown size={15} color={muted} />}
+          </Interaction>
         </View>
       )}
       <ScrollView
@@ -213,13 +232,14 @@ export function Sidebar({
           {groups.map(([title, links], index) => {
             const active = !!title && title === currentGroup;
             const closed = folded.includes(title);
+            const SectionIcon = links[0][2];
             const Chevron = closed ? ChevronRight : ChevronDown;
-            if (compact && title && title !== 'Account' && groups.length > 1)
+            if (compact && title && groups.length > 1)
               return (
                 <NavigationItem
                   key={title}
                   currentRef={current}
-                  item={[title, '', links[0][2]]}
+                  item={[title, '', SectionIcon]}
                   compact
                   group
                   selected={active}
@@ -243,19 +263,18 @@ export function Sidebar({
                     label={title}
                     expanded={!closed}
                     onPress={() => fold(closed ? folded.filter((t) => t !== title) : [...folded, title])}
-                    style={{ ...styles.heading, ...(touch && styles.touch) }}
+                    style={{ ...styles.heading, ...(closed && styles.row), ...(touch && styles.touch) }}
                     activeStyle={{ backgroundColor: subtle }}
                   >
-                    {closed && active && (
-                      <View style={[styles.marker, { backgroundColor: c.primary }]} />
-                    )}
+                    {closed && active && <View style={[styles.marker, { backgroundColor: c.primary }]} />}
+                    {closed && <SectionIcon size={17} color={active ? c.primary : muted} />}
                     <T
                       bold
                       color={closed && active ? c.primary : muted}
-                      size={typography.size.xs}
-                      style={styles.headingText}
+                      size={closed ? typography.size.sm : typography.size.xs}
+                      style={closed ? grow : styles.headingText}
                     >
-                      {title.toUpperCase()}
+                      {closed ? title : title.toUpperCase()}
                     </T>
                     <Chevron size={15} color={muted} />
                   </Interaction>
@@ -278,9 +297,14 @@ export function Sidebar({
       </ScrollView>
       <View style={[styles.footer, border, compact && styles.railFooter]}>
         {!compact && !!userName && (
-          <T bold size={typography.size.sm} lines={1} style={grow}>
-            {userName}
-          </T>
+          <View style={grow}>
+            <T bold size={typography.size.sm} lines={1}>
+              {userName}
+            </T>
+            <T muted size={typography.size.xs} lines={1}>
+              {roleLabel}
+            </T>
+          </View>
         )}
         <Interaction
           label="Sign out"
@@ -341,12 +365,11 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
   },
-  switcher: { paddingHorizontal: spacing.md, paddingTop: spacing.md, gap: spacing.xs },
-  railSwitch: { paddingHorizontal: spacing.xs, paddingTop: spacing.sm, gap: spacing.xs },
+  location: { paddingHorizontal: spacing.md, paddingTop: spacing.xs },
   content: { padding: spacing.md },
   railContent: { paddingHorizontal: spacing.xs, paddingVertical: spacing.sm, gap: spacing.xs },
   section: { gap: 2 },
-  sectionGap: { marginTop: spacing.sm },
+  sectionGap: { marginTop: spacing.xs },
   divider: { borderTopWidth: 1, paddingTop: spacing.sm },
   heading: {
     flexDirection: 'row',

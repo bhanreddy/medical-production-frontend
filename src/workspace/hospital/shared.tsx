@@ -1,3 +1,4 @@
+import {useWork} from '../work/context';
 import React, { useEffect, useState } from 'react';
 import { Platform, View } from 'react-native';
 import { Building2 } from 'lucide-react-native';
@@ -21,7 +22,8 @@ export interface HospitalScopeValue {
 }
 
 export function todayIso(): string {
-  return new Date().toISOString().slice(0, 10);
+  // Hospital services use the same calendar day as the reception backend.
+  return new Date(Date.now()+330*60000).toISOString().slice(0, 10);
 }
 
 export function useHospitalContext() {
@@ -103,6 +105,7 @@ export function HospitalScope({
 }) {
   const { c } = useSpace();
   const ctxQuery = useHospitalContext();
+  const {active}=useWork();
   const ctx = ctxQuery.data;
   const [hospitalId, setHospitalId] = useState('');
   const [branchId, setBranchId] = useState('');
@@ -116,9 +119,9 @@ export function HospitalScope({
     if (!branchId && ctx.active_branch_id) setBranchId(ctx.active_branch_id);
   }, [ctx, hospitalId, branchId]);
 
-  const hospitals: Row[] = ctx?.hospitals || [];
+  const hospitals: Row[] = (ctx?.hospitals || []).filter((r:Row)=>!active||r.id===active.business_id);
   const branches: Row[] = (ctx?.branches || []).filter(
-    (b: Row) => !hospitalId || b.business_id === hospitalId,
+    (b: Row) => (!active||b.id===active.branch_id)&&(!hospitalId || b.business_id === hospitalId),
   );
   const selectedHospital = hospitals.find((h) => h.id === hospitalId) || hospitals[0];
   const selectedBranch = branches.find((b) => b.id === branchId) || branches[0];

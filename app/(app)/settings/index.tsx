@@ -97,7 +97,7 @@ export default function Settings() {
     const { data } = await api.get('/backup/export');
     if (!data?.data) throw Error('The server returned an empty backup.');
     await save(
-      'MedicalPOS_Cloud_Backup_' + day() + '.json',
+      'MedicalPOS_Clinic_Export_' + day() + '.json',
       JSON.stringify(data, null, 2),
       'application/json',
     );
@@ -172,9 +172,9 @@ export default function Settings() {
           {small && profile.data && <UpiSettings profile={profile.data} />}
           {owner && (
             <Panel>
-              <T bold>Backup</T>
+              <T bold>Clinic export</T>
               <T muted>
-                Keep exported clinic data in a secure location. A restore can replace current records.
+                Includes selected pharmacy records only. Hospital charts, payroll and attachments require separate backups. Restoring can replace current records.
               </T>
               <Line>
                 <Act label="Export" icon={Download} busy={job.pending} onPress={() => job.run(exportData)} />
@@ -188,13 +188,7 @@ export default function Settings() {
               </Line>
             </Panel>
           )}
-          <Panel>
-            <T bold>Cloud backup</T>
-            <T muted>Coming soon</T>
-            <T size={12} muted>
-              Encrypted off-device backups will appear here once configured.
-            </T>
-          </Panel>
+
           <Problem error={job.error} />
         </Col>
       </Line>

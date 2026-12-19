@@ -1,3 +1,8 @@
+import { randomUUID, digestStringAsync, CryptoDigestAlgorithm } from 'expo-crypto';
+import { invoiceCsv } from '@/services/invoiceCsv';
+import { pick, textFile } from './files';
+import { pages, useGet } from './data';
+import { useShopAction } from '@/workspace/work/context';
 import { useState, useEffect } from 'react';
 import { Platform } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
@@ -21,15 +26,19 @@ import {
   go,
   useSpace,
 } from './ui';
-import { day, isDay, money, usePages, useRole, useJob, useKeys, keyOf, type Row } from './data';
+import { day, isDay, money, usePages, useJob, useKeys, keyOf, type Row } from './data';
 import { MedicineSearch } from './MedicineSearch';
 type Item = PurchaseFormLineInput & { name: string };
 const total = (r: Item) => Math.round(r.quantity * r.purchasePrice * (100 + r.gstRate)) / 100;
 const blank = { quantity: '1', gstRate: '12' };
 export default function Purchase() {
   const { medicineId, medicineName } = useLocalSearchParams<{ medicineId?: string; medicineName?: string }>();
+  const { order } = useLocalSearchParams<{order?:string}>();
+  const linked = useGet('/shortbook/order-drafts/' + order, undefined, !!order);
+  const [receiptId, setReceiptId] = useState('');
+  const [source, setSource] = useState<import('@/api/purchases').CreatePurchaseBody['invoice_import']>();
   const suppliers = usePages('/suppliers'),
-    can = useRole() === 'OWNER',
+    can = useShopAction('medical.procurement.manage'),
     job = useJob(),
     { c, subtle, small } = useSpace();
   const [supplier, select] = useState(''),
@@ -58,7 +67,29 @@ export default function Purchase() {
       show('Item');
     }
   }, [medicineId, medicineName]);
+  useEffect(() => {
+    if (!linked.data || !order) return;
+    select(linked.data.supplier_id);
+    setReceiptId(randomUUID());
+  }, [order, linked.data?.id]);
+  async function preview() {
+    const file = await pick(['text/csv','application/csv','text/comma-separated-values']);
+    if (!file) return;
+    if ((file.size || 0) > 2_000_000) throw Error('Choose a CSV under 2 MB.');
+    const text = await textFile(file);
+    const rows = await pages('/inventory/medicines');
+    const result = invoiceCsv(text, rows.map(r => ({id:keyOf(r),name:r.name})));
+    const hash = await digestStringAsync(CryptoDigestAlgorithm.SHA256,text);
+    const match = vendors.filter(v => v.name?.trim().toLowerCase() === result.supplier?.toLowerCase());
+    if (match.length === 1 && !order) select(keyOf(match[0]));
+    if (result.invoice) number(result.invoice);
+    if (result.date) received(result.date);
+    setSource({ request_id:randomUUID(),source_format:'csv',source_filename:file.name,source_sha256:hash });
+    set(result.items);
+  }
   function clear() {
+    setSource(undefined);
+    if (order) { go('/inventory/reorder'); return; }
     select('');
     number('');
     received(day());
@@ -89,9 +120,10 @@ export default function Purchase() {
       if (!supplier) throw Error('Vendor is required.');
       if (!invoice.trim() || !isDay(date)) throw Error('Enter a supplier invoice number and received date.');
       if (!items.length) throw Error('Add at least one item.');
-      await purchasesApi.createPurchase(
-        buildCreatePurchaseBody({ supplierId: supplier, invoiceNumber: invoice, invoiceDate: date, items }),
-      );
+      const body = buildCreatePurchaseBody({ supplierId: supplier, invoiceNumber: invoice, invoiceDate: date, items });
+      if (order && !receiptId) throw Error('Wait for the supplier order to load.');
+      await purchasesApi.createPurchase({ ...body, invoice_import: source,
+        ...(order ? { reorder_order_id: order, reorder_receipt_id: receiptId } : {}) });
       lock(true);
     }, 'Purchase saved');
   }
@@ -114,7 +146,7 @@ export default function Purchase() {
   useKeys((e) => {
     if (dialog || !ready || !['F4', 'F6', 'F12'].includes(e.key)) return;
     e.preventDefault();
-    if (e.key === 'F4') open('Supplier');
+    if (e.key === 'F4') { if (!order) open('Supplier'); }
     else if (e.key === 'F6') add();
     else save();
   });
@@ -133,17 +165,26 @@ export default function Purchase() {
           <Badge tone={saved ? 'success' : 'warning'}>
             {saved ? 'Saved · Stock updated' : 'Unsaved draft'}
           </Badge>
+          <Act label="Review CSV" compact kind="outline" disabled={!ready || !!items.length || !!source}
+            onPress={() => job.run(preview)} />
           <Act
             label="Scan bill"
             icon={Camera}
             only={small}
             compact
             kind="quiet"
-            disabled={!ready}
+            disabled={!ready || !!source || !!order}
             onPress={() => job.run(scan)}
           />
         </Line>
       </Line>
+      {order && <Panel>
+        <Problem error={linked.error} />
+        <T bold>{linked.data?.po_number} · {linked.data?.supplier_name}</T>
+        <T muted>{linked.data?.body}</T>
+        <T>Enter only the items received in this delivery.</T>
+      </Panel>}
+      {source && <T bold>Review {source.source_filename} and confirm the supplier and catalog matches before saving.</T>}
       <Panel
         style={{
           backgroundColor: saved ? c.surface : subtle,
@@ -162,7 +203,7 @@ export default function Purchase() {
                 label={vendors.find((x) => keyOf(x) === supplier)?.name || 'Choose supplier'}
                 kind="outline"
                 onPress={() => open('Supplier')}
-                disabled={!ready}
+                disabled={!ready || !!order}
               />
             </Status>
           </Col>

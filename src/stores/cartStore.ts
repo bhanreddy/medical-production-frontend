@@ -8,6 +8,7 @@ interface Product {
   genericName: string;
   manufacturer: string;
   schedule: string;
+  prescriptionRequired?: boolean;
 }
 
 export interface CartItem {
@@ -25,6 +26,7 @@ export interface CartItem {
 export type PaymentMode = 'cash' | 'upi' | 'card' | 'credit';
 
 interface CartState {
+  checkout: { body: string; key: string } | null;
   items: CartItem[];
   customerId: string | null;
   discountPct: number;
@@ -39,6 +41,7 @@ interface CartActions {
   setDiscount: (pct: number) => void;
   setPaymentMode: (mode: PaymentMode) => void;
   clearCart: () => void;
+  checkoutKey: (payload: unknown, generate: () => string) => string;
   getSubtotal: () => number;
   getDiscountAmount: () => number;
   getTotal: () => number;
@@ -66,6 +69,7 @@ function calcLineGst(item: CartItem): number {
 /* ─── Store ─────────────────────────────────────────── */
 
 const initialState: CartState = {
+  checkout: null,
   items: [],
   customerId: null,
   discountPct: 0,
@@ -74,6 +78,14 @@ const initialState: CartState = {
 
 export const useCartStore = create<CartStore>((set, get) => ({
   ...initialState,
+  checkoutKey: (payload, generate) => {
+    const body = JSON.stringify(payload);
+    const current = get().checkout;
+    if (current?.body === body) return current.key;
+    const key = generate();
+    set({ checkout: { body, key } });
+    return key;
+  },
 
   addItem: (item) =>
     set((state) => {

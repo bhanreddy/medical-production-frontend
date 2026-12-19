@@ -335,3 +335,62 @@ test('report period and timestamps use UTC even at a local month boundary', () =
   });
   assert.throws(() => reportBounds('2026-01-31', '2026-01-30'));
 });
+
+test('a checkout key survives a lost response, changes with payment and resets after confirmation', () => {
+  const { useCartStore } = load('stores/cartStore', { zustand: require('zustand') });
+  const cart = useCartStore.getState();
+  let n = 0;
+  const next = () => String(++n);
+  const payload = sale();
+  const key = cart.checkoutKey(payload, next);
+  assert.equal(cart.checkoutKey({ ...payload }, next), key);
+  const changed = { ...payload, paid_amount: 10 };
+  const changedKey = cart.checkoutKey(changed, next);
+  assert.notEqual(changedKey, key);
+  cart.clearCart();
+  assert.notEqual(cart.checkoutKey(changed, next), changedKey);
+});
+
+test('a signed POS refund and a positive billing refund both subtract from the drawer', () => {
+  assert.deepEqual(invoiceTotals([
+    { is_return: true, net_amount: -100, paid_amount: -20 },
+    { is_return: true, net_amount: 100, paid_amount: 10 },
+  ]), { billed: -200, received: -30, pending: 0 });
+});
+
+test('invoice CSV validates rows and never guesses an ambiguous medicine', () => {
+  const { invoiceCsv } = load('services/invoiceCsv', {
+    papaparse: require('papaparse'), '../api/purchases': { normalizeExpiryDateForApi },
+  });
+  const header = 'medicine_name,batch_number,quantity,expiry_date,purchase_price,mrp,gst_rate\n';
+  const row = 'Tablet,B001,5,12/2099,10,12,5';
+  const catalog = [{id:'one',name:'Tablet'}];
+  assert.equal(invoiceCsv(header+row,catalog).items[0].medicineId,'one');
+  assert.equal(invoiceCsv(header+row,[...catalog,{id:'two',name:'Tablet'}]).items[0].medicineId,'');
+  assert.throws(()=>invoiceCsv(header+row.replace(',5,',',0,'),catalog),/row 2/);
+});
+
+test('checkout recovery survives process restart, isolates staff and rejects stale responses', async () => {
+  const storage = new Map();
+  const native = {
+    getItemAsync: async k => storage.get(k) ?? null,
+    setItemAsync: async (k, value) => storage.set(k, value),
+    deleteItemAsync: async k => storage.delete(k),
+  };
+  const boot = () => load('lib/checkoutJournal', {'expo-secure-store': native}).checkoutJournal;
+  const first = boot();
+  const key = 'checkout.cashier.clinic.branch';
+  await first(key, null, 'request-a');
+  const second = boot();
+  assert.equal(await second(key), 'request-a');
+  assert.equal(await second('checkout.other.clinic.branch'), null);
+  assert.equal(await second('checkout.cashier.clinic.other'), null);
+  await assert.rejects(second(key, null, 'request-b'));
+  await second(key, 'request-a', null);
+  await second(key, null, 'request-b');
+  await assert.rejects(first(key, 'request-a', null));
+  assert.equal(await boot()(key), 'request-b');
+  native.setItemAsync = async () => { throw Error('Storage full'); };
+  await assert.rejects(second('new-slot', null, 'failed-write'), /Storage full/);
+  assert.equal(await second('new-slot'), null);
+});

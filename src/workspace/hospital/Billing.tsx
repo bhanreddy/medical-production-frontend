@@ -42,7 +42,7 @@ function BillingBody({
   setPage: (p: number) => void;
 }) {
   const role = useAuthStore((s) => s.user?.role);
-  const isOwner = role === 'OWNER' || role === 'SUPER_ADMIN';
+  const isOwner = role === 'SUPER_ADMIN';
   const job = useJob();
   const [createOpen, setCreateOpen] = useState(false);
   const [payTarget, setPayTarget] = useState<Row | null>(null);

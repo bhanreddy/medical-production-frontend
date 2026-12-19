@@ -1,3 +1,4 @@
+import { useShopAction } from '@/workspace/work/context';
 import { Pressable } from 'react-native';
 import { useState, useMemo } from 'react';
 import { useLocalSearchParams, router } from 'expo-router';
@@ -42,7 +43,6 @@ import {
   keyOf,
   useJob,
   useKeys,
-  useRole,
   usePages,
   useGet,
   type Row,
@@ -55,7 +55,7 @@ export function Inventory() {
     [target, pick] = useState<RadarItem | null>(null),
     [reason, choose] = useState('EXPIRED'),
     [notes, change] = useState(''),
-    owner = useRole() === 'OWNER',
+    owner = useShopAction('medical.inventory.manage'),
     job = useJob();
   const { small, c, subtle, width } = useSpace();
   const catalog = useQuery({ queryKey: ['medicines', 'radar'], queryFn: buildRadarItemsWithStats });
@@ -181,7 +181,7 @@ export function Inventory() {
               [
                 'Action',
                 (r) =>
-                  canDisposeBatch(r) ? (
+                  owner && canDisposeBatch(r) ? (
                     <Act
                       label="Dispose"
                       compact
@@ -215,11 +215,11 @@ export function Inventory() {
           />
         </Status>
       )}
-      <Line>
+      {owner&&<Line>
         <Act label="Inventory intelligence" kind="outline" onPress={() => go('/inventory/command-center')} />
         <Act label="Expiry & recalls" kind="outline" onPress={() => go('/inventory/expiry-recall')} />
         <Act label="Reorder" kind="outline" onPress={() => go('/inventory/reorder')} />
-      </Line>
+      </Line>}
       {add && <AddStock close={() => show(false)} />}
       <Dialog title="Dispose batch" open={!!target} close={() => pick(null)}>
         <T bold>

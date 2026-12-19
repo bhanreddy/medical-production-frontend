@@ -98,6 +98,9 @@ export interface CreatePurchaseItemBody {
 }
 
 export interface CreatePurchaseBody {
+  invoice_import?: {request_id:string;source_filename:string;source_sha256:string;source_format:'csv'};
+  reorder_order_id?: string;
+  reorder_receipt_id?: string;
   supplier_id?: string | null;
   invoice_number?: string | null;
   invoice_date?: string | null;

@@ -259,7 +259,7 @@ function DetailRow({ label, value, mono = false }: { label: string; value: strin
   );
 }
 
-export function Account({ shop }: { shop: string }) {
+export function Account({ shop, role }: { shop: string; role?: string }) {
   const { c, dark, theme, width, height } = useSpace();
   const { reduceMotion } = useGlassPreferences();
   const user = useAuthStore((s) => s.user);
@@ -321,7 +321,7 @@ export function Account({ shop }: { shop: string }) {
     .map((word) => word.charAt(0))
     .join('')
     .toLocaleUpperCase();
-  const roleLabel = user?.role
+  const roleLabel = role || user?.role
     ?.toLowerCase()
     .split('_')
     .map((word) => word.charAt(0).toUpperCase() + word.slice(1))

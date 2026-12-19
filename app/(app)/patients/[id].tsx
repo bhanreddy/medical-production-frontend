@@ -1,3 +1,4 @@
+import { useShopAction } from '@/workspace/work/context';
 import { Button } from '@/components/ui/Button';
 import { AppText as Text } from '@/components/ui/AppText';
 import { WorkspaceHeader, WorkspaceCard } from '@/components/ui/Workspace';
@@ -26,6 +27,8 @@ export default function PatientDetailScreen() {
 
   const { data: customerData, isLoading: isLoadingCust } = useCustomer(id as string);
   const recordPayment = useRecordPayment();
+  const canCollect = useShopAction('medical.collections');
+  const canDispense = useShopAction('medical.dispense');
   const setCustomer = useCartStore((s) => s.setCustomer);
 
   const bottomSheetRef = useRef<GorhomBottomSheet>(null);
@@ -36,10 +39,10 @@ export default function PatientDetailScreen() {
 
   // Automatically trigger payment bottom sheet if arriving from swipe gesture
   React.useEffect(() => {
-    if (action === 'payment') {
+    if (canCollect && action === 'payment') {
       setTimeout(() => bottomSheetRef.current?.expand(), 500);
     }
-  }, [action]);
+  }, [action, canCollect]);
 
   if (isLoadingCust || !customerData) {
     return (
@@ -64,14 +67,14 @@ export default function PatientDetailScreen() {
 
   const handleNewSale = () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    setCustomer(customer as any); // Or use what cartStore needs, it usually takes Customer object or ID
+    setCustomer(customer.id);
     router.push('/billing/new');
   };
 
   const submitPayment = () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    const amt = parseFloat(paymentAmount);
-    if (isNaN(amt) || amt <= 0) return;
+    const amt = Number(paymentAmount);
+    if (!canCollect || isNaN(amt) || amt <= 0) return;
 
     const modeMap: Record<string, 'cash' | 'upi' | 'card' | 'bank_transfer'> = {
       Cash: 'cash',
@@ -243,11 +246,11 @@ export default function PatientDetailScreen() {
                 {formatCurrency(customer.outstandingBalance)}
               </Text>
             </View>
-            <Button
+            {canCollect && <Button
               title="Record payment"
               variant="danger"
               onPress={() => bottomSheetRef.current?.expand()}
-            />
+            />}
           </View>
         )}
 
@@ -263,12 +266,12 @@ export default function PatientDetailScreen() {
               Quick Actions
             </Text>
             <View style={styles.quickActionsRow}>
-              <Button
+              {canDispense && <Button
                 title="Medications"
                 variant="secondary"
                 onPress={() => router.push(('/patients/' + id + '/medications') as never)}
                 style={{ flex: 1 }}
-              />
+              />}
               <Button title="New sale" variant="secondary" onPress={handleNewSale} style={{ flex: 1 }} />
               <Button title="Message" variant="secondary" onPress={handleWhatsApp} style={{ flex: 1 }} />
             </View>
@@ -296,7 +299,7 @@ export default function PatientDetailScreen() {
               >
                 Purchase History
               </Text>
-              <TouchableOpacity>
+              <TouchableOpacity onPress={() => router.push(('/billing?customerId=' + customer.id) as never)}>
                 <Text style={{ color: theme.colors.primary, fontSize: 13 }}>View All</Text>
               </TouchableOpacity>
             </View>
@@ -343,6 +346,7 @@ export default function PatientDetailScreen() {
                 { color: theme.colors.text.primary, fontFamily: theme.typography.family.bold },
               ]}
               keyboardType="numeric"
+              accessibilityLabel="Payment amount"
               value={paymentAmount}
               onChangeText={setPaymentAmount}
               placeholder="0.00"

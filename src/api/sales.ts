@@ -6,6 +6,9 @@ export type { ApiPagination };
 /* ─── Types ─────────────────────────────────────────── */
 
 export interface SaleItem {
+  saleItemId: string;
+  returnableQuantity: number;
+  batchNumber: string;
   medicineId: string;
   batchId: string;
   medicineName: string;
@@ -26,6 +29,9 @@ export interface Sale {
   discount: number;
   gstTotal: number;
   grandTotal: number;
+  paidAmount: number;
+  balanceDue: number;
+  isReturn: boolean;
   paymentMode: string;
   paymentStatus: string;
   createdAt: string;
@@ -48,6 +54,8 @@ interface SalesParams {
 /** Matches Medical POS Backend createSaleSchema (sale.schema.ts) — wire format only (snake_case). */
 export interface CreateSaleBody {
   price_includes_tax?: boolean;
+  received_mode?: 'cash' | 'upi' | 'card';
+  idempotency_key?: string;
   customer_id?: string | null;
   discount: number;
   payment_mode: 'cash' | 'upi' | 'card' | 'credit';
@@ -64,6 +72,7 @@ export interface CreateSaleBody {
 }
 
 interface CreateReturnBody {
+  requestId?: string;
   saleId: string;
   items: Array<{
     saleItemId: string;
@@ -94,8 +103,8 @@ export function invoiceTotals(rows: Record<string, any>[]) {
     const sign = r.is_return ? -1 : 1;
     const amount = Number(r.final_amount ?? r.net_amount ?? 0);
     const paid = Number(r.paid_amount ?? ((r.payment_status ?? 'paid') === 'paid' ? amount : 0));
-    billed += sign * amount;
-    received += sign * paid;
+    billed += sign * Math.abs(amount);
+    received += sign * Math.abs(paid);
     if (!r.is_return) pending += Number(r.balance_due ?? Math.max(0, amount - paid));
   }
   return { billed, received, pending };
@@ -151,6 +160,8 @@ export function buildCreateSalePayload(body: CreateSaleBody): CreateSaleBody {
 
   return {
     price_includes_tax: true,
+    ...(body.received_mode ? { received_mode: body.received_mode } : {}),
+    ...(body.idempotency_key ? { idempotency_key: body.idempotency_key } : {}),
     customer_id: body.customer_id || null,
     discount,
     payment_mode: body.payment_mode,
@@ -182,11 +193,14 @@ function extractApiErrorMessage(error: unknown): string {
 
 /* ─── Helpers ───────────────────────────────────────── */
 
-function normalizeSaleRow(raw: Record<string, any>): Sale {
-  const items: SaleItem[] = (raw.items ?? []).map((i: Record<string, any>) => ({
+export function normalizeSaleRow(raw: Record<string, any>): Sale {
+  const items: SaleItem[] = (raw.sale_items ?? raw.items ?? []).map((i: Record<string, any>) => ({
+    saleItemId: String(i.id || i._local_id || ''),
+    batchNumber: String(i.medicine_batches?.batch_number ?? i.batch_number ?? ''),
+    returnableQuantity: Math.max(0, Number(i.quantity || 0) - Number(i.returned_quantity || 0)),
     medicineId: String(i.medicine_id ?? ''),
     batchId: String(i.batch_id ?? ''),
-    medicineName: String(i.medicine_name ?? i.medicineName ?? ''),
+    medicineName: String(i.medicines?.name ?? i.medicine_name ?? i.medicineName ?? ''),
     quantity: Number(i.quantity ?? 0),
     mrp: Number(i.mrp ?? 0),
     discount: Number(i.discount_pct ?? i.discount ?? 0),
@@ -198,12 +212,15 @@ function normalizeSaleRow(raw: Record<string, any>): Sale {
     id: String(raw.id ?? ''),
     invoiceNumber: String(raw.invoice_number ?? raw.invoiceNumber ?? ''),
     customerId: raw.customer_id ? String(raw.customer_id) : null,
-    customerName: String(raw.customer_name ?? raw.customerName ?? ''),
+    customerName: String(raw.customers?.name ?? raw.customer_name ?? raw.customerName ?? ''),
     items,
     subtotal: Number(raw.subtotal ?? 0),
     discount: Number(raw.discount ?? 0),
     gstTotal: Number(raw.gst_amount ?? raw.gstTotal ?? 0),
-    grandTotal: Number(raw.net_amount ?? raw.grandTotal ?? 0),
+    grandTotal: Math.abs(Number(raw.net_amount ?? raw.grand_total ?? raw.grandTotal ?? 0)),
+    paidAmount: Math.abs(Number(raw.paid_amount ?? (raw.payment_status === 'paid' ? raw.net_amount : 0) ?? 0)),
+    balanceDue: Number(raw.balance_due ?? 0),
+    isReturn: Boolean(raw.is_return || raw.payment_status === 'returned'),
     paymentMode: String(raw.payment_mode ?? raw.paymentMode ?? 'cash'),
     paymentStatus: String(raw.payment_status ?? raw.paymentStatus ?? 'paid'),
     createdAt: String(raw.created_at ?? raw.createdAt ?? ''),
@@ -255,6 +272,7 @@ export const salesApi = {
   createReturn: async (_body: CreateReturnBody): Promise<{ returnId: string }> => {
     const { data } = await apiClient.post('/sales/returns', {
       original_sale_id: _body.saleId,
+      _local_id: _body.requestId,
       items: _body.items.map((i) => ({ sale_item_id: i.saleItemId, quantity: i.quantity, reason: i.reason })),
     });
     return { returnId: data.data?._local_id || data.data?.id || data.id };

@@ -32,6 +32,8 @@ import Animated, {
 } from 'react-native-reanimated';
 import {
   CalendarDays,
+  Eye,
+  EyeOff,
   ArrowLeft,
   ArrowRight,
   X,
@@ -464,6 +466,7 @@ export function Field({
   onChange,
   style,
   number,
+  revealPassword,
   placeholder,
   ...props
 }: {
@@ -471,10 +474,13 @@ export function Field({
   value: string;
   onChange: (v: string) => void;
   number?: boolean;
+  revealPassword?: boolean;
   style?: ViewStyle;
 } & Omit<TextInputProps, 'onChange' | 'style'>) {
   const { c, theme, small } = useSpace(),
-    [focus, set] = useState(false);
+    [focus, set] = useState(false),
+    [visible, show] = useState(false);
+  const VisibilityIcon = visible ? EyeOff : Eye;
   const withCalendar = placeholder === 'YYYY-MM-DD';
   return (
     <Col style={{ gap: 5, ...style }}>
@@ -495,6 +501,7 @@ export function Field({
           onFocus={() => set(true)}
           onBlur={() => set(false)}
           {...props}
+          secureTextEntry={revealPassword ? !visible : props.secureTextEntry}
           style={{
             minHeight: props.multiline ? 90 : 44,
             fontSize: small ? 16 : 14,
@@ -505,10 +512,28 @@ export function Field({
             borderColor: focus ? c.primary : c.border,
             borderRadius: 10,
             paddingLeft: 12,
-            paddingRight: withCalendar ? 46 : 12,
+            paddingRight: withCalendar || revealPassword ? 46 : 12,
             paddingVertical: 9,
           }}
         />
+        {revealPassword && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={(visible ? 'Hide ' : 'Show ') + label.replace(/ \*$/, '').toLowerCase()}
+            onPress={() => show((v) => !v)}
+            style={{
+              position: 'absolute',
+              right: 0,
+              top: 0,
+              bottom: 0,
+              width: 44,
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            <VisibilityIcon size={19} color={visible ? c.primary : c.text.secondary} />
+          </Pressable>
+        )}
         {withCalendar && (
           <Calendar label={label} value={value} onChange={onChange} disabled={props.editable === false} />
         )}

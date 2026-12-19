@@ -1,9 +1,12 @@
+import { SupplierOrders } from '@/workspace/SupplierOrders';
+import { useShopAction } from '@/workspace/work/context';
 import { useState } from 'react';
 import { Image, View } from 'react-native';
 import { RefreshCw, Package, Bookmark, Layers } from 'lucide-react-native';
 import { Page, Line, Act, T, Panel, Badge, Status, Table, useSpace, Col, grow, go } from '@/workspace/ui';
 import { useGet, date, type Row } from '@/workspace/data';
 export default function Reorder() {
+  const canOrder = useShopAction('medical.procurement.manage');
   const { small, c } = useSpace(),
     [tab, set] = useState('Reorder recommendations');
   const rec = useGet<Row[]>('/inventory/reorder-recommendations'),
@@ -49,6 +52,7 @@ export default function Reorder() {
           />
         </View>
       </Line>
+      {canOrder && <SupplierOrders />}
       <Panel style={{ padding: 0, gap: 0, overflow: 'hidden' }}>
         <Line style={{ padding: 14 }}>
           <Line style={{ flexWrap: 'nowrap', flexGrow: 1, flexBasis: small ? '100%' : '45%' }}>

@@ -11,6 +11,12 @@ const business = {
 };
 const employee = {
   id: 'staff',
+  user_id: 'user-1',
+  email: 'contact@example.invalid',
+  login_email: 'staff@example.invalid',
+  account_role: 'RECEPTIONIST',
+  additional_roles: ['NURSE'],
+  roles: ['RECEPTIONIST', 'NURSE'],
   employee_code: 'EMP-01',
   full_name: 'QA Reception',
   primary_role: 'RECEPTIONIST',
@@ -51,7 +57,14 @@ const fixtures = {
   '/owner/employees': [employee],
   '/owner/employees/staff': employee,
   '/owner/attendance/live': { counts: { present: 1 }, present: [employee] },
-  '/owner/roles': { HOSPITAL: { RECEPTIONIST: { permissions: ['self.profile.read'] } } },
+  '/owner/roles': {
+    MEDICAL: { CASHIER: { permissions: ['medical.pos.operate'] } },
+    HOSPITAL: {
+      RECEPTIONIST: { permissions: ['self.profile.read'] },
+      DOCTOR: { permissions: [] },
+      NURSE: { permissions: [] },
+    },
+  },
   '/owner/payroll': [record],
   '/owner/payroll/pay': record,
   '/owner/finance/summary': { accrual_summary: {}, cash_summary: {}, business_comparison: [] },
@@ -76,6 +89,179 @@ const fixtures = {
 async function checkOwner({ page, visit, login, btn, count, last }) {
   const routes = Array.from(expoRoutes().keys());
   await login();
+  await visit('/owner/roles');
+  await btn('Create role').click();
+  await page.getByLabel('Role name *', { exact: true }).fill('Cash counter');
+  await page.getByRole('checkbox', { name: 'Medical POS operate' }).click();
+  await btn('Save').click();
+  await page.getByLabel('Role name *', { exact: true }).waitFor({ state: 'hidden' });
+  assert.equal(last('/owner/roles').scope, 'MEDICAL');
+  assert.deepEqual(last('/owner/roles').permissions, ['medical.pos.operate']);
+  await btn('Hospital').click();
+  await btn('Create role').click();
+  await page.getByLabel('Role name *', { exact: true }).fill('Triage support');
+  await page.getByRole('checkbox', { name: 'Hospital queue' }).click();
+  await btn('Save').click();
+  await page.getByLabel('Role name *', { exact: true }).waitFor({ state: 'hidden' });
+  assert.deepEqual(last('/owner/roles').permissions, ['hospital.queue']);
+  assert.equal(last('/owner/roles').scope, 'HOSPITAL');
+  assert.equal(last('/owner/roles').name, 'Triage support');
+  await btn('Owner').click();
+  await page.getByText(/Owners manage the organization/).waitFor();
+  assert.equal(await btn('Create role').count(), 0);
+  await visit('/owner/hospitals');
+  await btn('Approvals').click();
+  await page.getByText('No pending refunds', { exact: true }).waitFor();
+  await page.getByText('No closings awaiting verification', { exact: true }).waitFor();
+  await visit('/owner/employees');
+  await btn('Add employee').click();
+  await btn('Business *').click();
+  await btn('City Hospital').click();
+  await btn('Branch').click();
+  await btn('Main').click();
+  await btn('Primary role *').click();
+  await btn('Receptionist').click();
+  await btn('Additional roles').click();
+  const checkbox = (name) => page.getByRole('checkbox', { name, exact: true });
+  assert.equal(await checkbox('Receptionist').count(), 0);
+  await checkbox('Doctor').click();
+  await checkbox('Nurse').click();
+  await btn('Done').click();
+  await page.getByLabel('Registration number', { exact: true }).fill('QA-Registration');
+  await page.getByLabel('Full name *', { exact: true }).fill('QA Front Desk');
+  await page.getByLabel('Email *', { exact: true }).fill('desk@example.invalid');
+  await btn('Save').click();
+  await page.waitForTimeout(350);
+  const added = last('/owner/employees');
+  assert.equal(added.invite_auth_user, true);
+  assert.equal(added.password, undefined);
+  assert.equal(added.branch_id, 'branch');
+  assert.equal(added.role, 'RECEPTIONIST');
+  assert.deepEqual(added.additional_roles, ['DOCTOR', 'NURSE']);
+  assert.equal(added.registration_number, 'QA-Registration');
+  assert.equal(added.owner_access, undefined);
+  await btn('View').click();
+  await btn('Edit employee').click();
+  await btn('Additional roles').click();
+  assert.equal(await checkbox('Nurse').isChecked(), true);
+  await checkbox('Nurse').click();
+  await checkbox('Doctor').click();
+  await btn('Done').click();
+  await checkbox('Change login credentials').click();
+  const loginEmail = page.getByLabel('Login email', { exact: true });
+  assert.equal(await loginEmail.inputValue(), employee.login_email);
+  await loginEmail.fill('updated@example.invalid');
+  const nextPassword = page.getByLabel('New password', { exact: true });
+  assert.equal(await nextPassword.inputValue(), '');
+  await nextPassword.fill(' changed password ');
+  await btn('Show new password').click();
+  assert.equal(await nextPassword.getAttribute('type'), 'text');
+  await btn('Hide new password').click();
+  await page.getByLabel('Confirm new password *', { exact: true }).fill('wrong password');
+  await btn('Save').click();
+  await page.getByText('Passwords do not match.', { exact: true }).waitFor();
+  assert.equal(count('/owner/employees/staff'), 0);
+  await page.getByLabel('Confirm new password *', { exact: true }).fill(' changed password ');
+  await btn('Save').click();
+  await nextPassword.waitFor({ state: 'hidden' });
+  const changed = last('/owner/employees/staff');
+  assert.equal(changed.primary_role, 'RECEPTIONIST');
+  assert.deepEqual(changed.additional_roles, ['DOCTOR']);
+  assert.equal(changed.login_email, 'updated@example.invalid');
+  assert.equal(changed.email, employee.email);
+  assert.equal(changed.password, ' changed password ');
+  assert.equal(changed.confirm_password, undefined);
+  assert.equal(changed.owner_access, undefined);
+  await visit('/owner/hospitals');
+  await btn('Reception').click();
+  await btn('Add receptionist').click();
+  const loginMethod = btn('Login method *');
+  await loginMethod.click();
+  await btn('Create login with password').click();
+  const pass = page.getByLabel('Password *', { exact: true });
+  const confirm = page.getByLabel('Confirm password *', { exact: true });
+  assert.equal(await pass.getAttribute('type'), 'password');
+  assert.equal(await confirm.getAttribute('type'), 'password');
+  await page.getByLabel('Full name *', { exact: true }).fill('QA Receptionist');
+  await page.getByLabel('Login email *', { exact: true }).fill('reception@example.invalid');
+  await pass.fill('sample password');
+  await confirm.fill('wrong password');
+  await btn('Show password').click();
+  assert.equal(await pass.getAttribute('type'), 'text');
+  assert.equal(await confirm.getAttribute('type'), 'password');
+  await btn('Hide password').click();
+  await btn('Show confirm password').click();
+  assert.equal(await pass.getAttribute('type'), 'password');
+  assert.equal(await confirm.getAttribute('type'), 'text');
+  await btn('Hide confirm password').click();
+  assert.equal(await confirm.getAttribute('type'), 'password');
+  await btn('Save').click();
+  await page.getByText('Passwords do not match.', { exact: true }).waitFor();
+  assert.equal(count('/owner/employees'), 1);
+  await checkbox('Grant Owner access').click();
+  await loginMethod.click();
+  await btn('No login').click();
+  assert.equal(await pass.count(), 0);
+  assert.equal(await checkbox('Grant Owner access').count(), 0);
+  await loginMethod.click();
+  await btn('Create login with password').click();
+  assert.equal(await pass.inputValue(), '');
+  assert.equal(await confirm.inputValue(), '');
+  await pass.fill(' sample password ');
+  await confirm.fill(' sample password ');
+  await btn('Save').click();
+  await pass.waitFor({ state: 'hidden' });
+  const staffLogin = last('/owner/employees');
+  assert.equal(staffLogin.email, 'reception@example.invalid');
+  assert.equal(staffLogin.password, ' sample password ');
+  assert.equal(staffLogin.invite_auth_user, false);
+  assert.equal(staffLogin.confirm_password, undefined);
+  assert.equal(staffLogin.role, 'RECEPTIONIST');
+  assert.equal(staffLogin.owner_access, undefined);
+  await btn('Doctors').click();
+  await btn('Add doctor').click();
+  await btn('Additional roles').click();
+  await checkbox('Nurse').click();
+  await btn('Done').click();
+  await loginMethod.click();
+  await btn('Create login with password').click();
+  await page.getByLabel('Full name *', { exact: true }).fill('QA Doctor');
+  await page.getByLabel('Login email *', { exact: true }).fill('doctor@example.invalid');
+  await pass.fill('test password');
+  await confirm.fill('test password');
+  await checkbox('Grant Owner access').click();
+  await page.getByLabel('Registration number *', { exact: true }).fill('QA123');
+  await page.getByLabel('Consultation fee (₹) *', { exact: true }).fill('250');
+  await btn('Save').click();
+  await pass.waitFor({ state: 'hidden' });
+  assert.equal(last('/owner/hospitals/hospital/doctors').password, 'test password');
+  assert.equal(last('/owner/hospitals/hospital/doctors').owner_access, true);
+  assert.deepEqual(last('/owner/hospitals/hospital/doctors').additional_roles, ['NURSE']);
+  await btn('Add doctor').click();
+  await loginMethod.click();
+  await btn('Use my owner account').click();
+  assert.equal(await pass.count(), 0);
+  await page.getByLabel('Full name *', { exact: true }).fill('QA Owner');
+  await page.getByLabel('Registration number *', { exact: true }).fill('QA234');
+  await page.getByLabel('Consultation fee (₹) *', { exact: true }).fill('250');
+  await btn('Save').click();
+  await loginMethod.waitFor({ state: 'hidden' });
+  const linkedOwner = last('/owner/hospitals/hospital/doctors');
+  assert.equal(linkedOwner.user_id, 'qa');
+  assert.equal(linkedOwner.owner_access, true);
+  assert.equal(linkedOwner.invite_auth_user, false);
+  assert.equal(linkedOwner.password, undefined);
+  const switchMenu = async () => {
+    if (page.viewportSize().width < 760) await btn('More').click();
+    await btn('Choose workplace').click();
+  };
+  await switchMenu();
+  await btn('River Hospital · Main wing').click();
+  await page.waitForURL('**/work');
+  await page.getByText('Consultations', { exact: true }).first().waitFor();
+  await switchMenu();
+  await btn('Owner workspace').click();
+  await page.waitForURL('**/owner');
   for (const p of routes.filter((route) => route.startsWith('/owner'))) await visit(p);
   await visit('/owner/payroll');
   await btn('View').click();
@@ -101,7 +287,7 @@ async function checkOwner({ page, visit, login, btn, count, last }) {
     if (/\/api\/(owner|inventory|clinics|sales)\//.test(req.url())) unexpected.push(req.url());
   });
   await visit('/owner/payroll', '/403');
-  await visit('/inventory', '/employee');
+  await visit('/inventory', '/403');
   for (const p of routes.filter((route) => route.startsWith('/employee'))) await visit(p);
   await visit('/employee');
   await btn('Check in').click();

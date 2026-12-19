@@ -1,3 +1,4 @@
+import { useWork } from '@/workspace/work/context';
 import { formatInr } from '@/lib/formatInr';
 import { invoiceTotals } from '@/api/sales';
 import { useState } from 'react';
@@ -87,12 +88,11 @@ export function Directory({ kind }: { kind: keyof typeof names }) {
     job = useJob(),
     role = useRole(),
     term = useDelay(search);
-  const { medicineId } = useLocalSearchParams<{ medicineId: string }>();
-  const can = sales
-    ? ['OWNER', 'CASHIER', 'PHARMACIST']
-    : customer || expense
-      ? ['OWNER', 'PHARMACIST']
-      : ['OWNER'];
+  const { medicineId, customerId } = useLocalSearchParams<{ medicineId?: string; customerId?: string }>();
+  const permissions=useWork().active?.permissions||[];
+  const can = role==='SUPER_ADMIN'||
+   ((sales||customer)&&permissions.includes('medical.pos.operate'))||
+   ((purchases||kind==='suppliers')&&permissions.includes('medical.procurement.manage'));
   const params = {
     page,
     limit: 25,
@@ -101,6 +101,7 @@ export function Directory({ kind }: { kind: keyof typeof names }) {
     to: timestamp(to, true),
     category: category === 'All' ? undefined : category,
     medicine_id: sales ? medicineId : undefined,
+    customer_id: sales ? customerId : undefined,
   };
   const invalidDates = !!((from && !params.from) || (to && !params.to) || (from && to && to < from));
   const list = useQuery({
@@ -159,7 +160,7 @@ export function Directory({ kind }: { kind: keyof typeof names }) {
         [
           'Status',
           (r) => (
-            <Badge tone={r.is_return ? 'danger' : 'success'}>{r.is_return ? 'Refunded' : 'Completed'}</Badge>
+            <Badge tone={r.is_return ? 'danger' : 'success'}>{r.is_return ? 'Return' : r.payment_status || 'Paid'}</Badge>
           ),
         ],
         [
@@ -268,7 +269,7 @@ export function Directory({ kind }: { kind: keyof typeof names }) {
                 : 'Distributors linked to purchase inward and GST.'
       }
       actions={
-        can.includes(role || '') && (
+        can && (
           <Act kind={sales || purchases ? 'solid' : 'outline'} label={add} icon={Plus} onPress={openNew} />
         )
       }
@@ -376,7 +377,7 @@ export function Directory({ kind }: { kind: keyof typeof names }) {
             }}
           />
         )}
-        {!rows.length && !term && (sales || purchases) && can.includes(role || '') && (
+        {!rows.length && !term && (sales || purchases) && can && (
           <Act
             label={sales ? 'Start a sale in POS' : 'Record inward stock'}
             style={{ alignSelf: 'center' }}
@@ -426,7 +427,8 @@ export function Directory({ kind }: { kind: keyof typeof names }) {
                 ]}
               />
               <T bold>
-                Total {money(sale.net_amount)} · Paid {money(sale.paid_amount)}
+                Total {money(sale.net_amount)} · {sale.is_return ? 'Refunded' : 'Paid'} {money(Math.abs(Number(sale.paid_amount || 0)))}
+                {Number(sale.balance_due) > 0 && ' · Balance ' + money(sale.balance_due)}
               </T>
               <Problem error={job.error} />
               <Act label="Print invoice" icon={Printer} onPress={() => print(invoice)} busy={job.pending} />

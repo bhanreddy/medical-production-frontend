@@ -105,7 +105,7 @@ export function receiptHtml(sale: Row, shop: Row, customer: Row | null) {
  <div class="receipt-grand-total"><span>Total</span><strong>₹${amount(total)}</strong></div>
  <dl class="receipt-payment">
  ${mode ? `<div><dt>Payment</dt><dd>${escapeText(paymentModes[mode] || mode)}</dd></div>` : ''}
- ${paid != null ? `<div><dt>Amount paid</dt><dd>₹${amount(paid)}</dd></div>` : ''}
+ ${paid != null ? `<div><dt>${sale.is_return ? 'Refunded' : 'Amount paid'}</dt><dd>₹${amount(Math.abs(paid))}</dd></div>` : ''}
  ${balance > 0 ? `<div class="receipt-balance"><dt>Balance due</dt><dd>₹${amount(balance)}</dd></div>` : ''}
  </dl></section>
  <footer class="receipt-footer">

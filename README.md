@@ -2,6 +2,8 @@
 
 This Expo Router app is the shared frontend for web, Android and iOS. Edit the React Native screens here for all three targets. Installation, development, release exports and the default test suite run from this directory alone.
 
+The former web repository now hosts this entire app. The archived Vite checkout is optional comparison material. The frontend verification workflow runs from this repository root without a sibling backend checkout.
+
 ## Run locally
 
 Use Node 20.19 or later, npm, and a development build for native testing. Android needs an SDK and a device or emulator. iOS needs macOS, Xcode and a device or simulator.
@@ -40,7 +42,7 @@ Native dependencies include MMKV, camera, secure storage, local authentication a
 
 ## Owner management and employee self-service
 
-Use a backend build containing commit `6584623` and migrations `031`, `032` and `033`. It must expose both `/api/owner/*` and `/api/employee/*`. Set `EXPO_PUBLIC_API_URL` to the API root ending in `/api`. Sign in through the existing authentication flow. The backend resolves the organization and checks permissions.
+Use the matching API build and its full migration ledger. Verify that it exposes `/api/owner/*`, `/api/employee/*`, `POST /api/sales/recover` and `POST /api/owner/finance/reconcile`. Set `EXPO_PUBLIC_API_URL` to the API root ending in `/api`. Sign in through the existing authentication flow. The backend resolves the organization and checks permissions.
 
 - Owners can open **Owner workspace** in the POS sidebar or **Owner** on the phone dock. The overview is at `/owner`. On phones, **More** opens the full menu. **Medical POS** returns to the store.
 - Use **Businesses & branches → Manage → Select** to save a default branch. Filters on individual screens change the current view. The signed-in POS clinic stays the same.
@@ -82,6 +84,12 @@ Run `node scripts/fixtures.cjs` on the host and start fresh Metro and Android pr
 `npm run test:comparison` compares the original POS routes with an archived Vite checkout. Set `WEB_REFERENCE` to that checkout's path after installing its dependencies. The Owner and employee routes live only in this Expo app.
 
 ## Release checks
+
+Set separate public API, Supabase URL and public key values in the EAS development and preview environments. These profiles disable dotenv loading. The pre-install check rejects missing settings, known production hosts and privileged keys. For a local staging export, set the same three variables and `EXPO_PUBLIC_MEDPOS_STAGE=1`, then run `node scripts/check-stage.cjs` and `npm run build:web`. A Vercel preview also runs the check automatically. Keep the API and Auth projects paired.
+
+For an ARM64 Android debug build use a disposable copy with the Android SDK and JDK installed. Run `npx expo prebuild --platform android --no-install` followed by `npm run android:qa`. Start Metro with the same staging variables and install the resulting debug APK on the test emulator. The build command leaves connected devices alone.
+
+Checkout saves a pending request key on the device before submitting. If confirmation is interrupted, reopen New invoice in the same store and account and choose **Check previous sale**. A confirmed sale opens the original invoice. A cancelled request cannot subsequently create a sale. When switching devices or clearing site data, check the sales register for the original invoice before entering it again.
 
 Cloudflare Workers runs `npm run build` and serves `dist/` with Expo Router handling page routes. Vercel runs `npm run build:web` and serves the same output. Set `EXPO_PUBLIC_API_URL`, `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_ANON_KEY` before building. Existing deployments can supply `VITE_API_URL`, `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` as fallbacks. Verify hard refreshes on nested clinic, admin, owner and employee URLs. Native bundle exports check JavaScript packaging. Build and run each native client before release.
 

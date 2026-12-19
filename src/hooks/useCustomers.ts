@@ -101,6 +101,7 @@ export function useRecordPayment() {
       qc.invalidateQueries({ queryKey: ['customer', variables.id] });
       qc.invalidateQueries({ queryKey: ['customer-outstanding', variables.id] });
       qc.invalidateQueries({ queryKey: ['reminders'] });
+      for (const key of ['sale','invoice','directory','sales','dashboard']) qc.invalidateQueries({queryKey:[key]});
       addToast('Payment recorded', 'success');
     },
     onError: () => {

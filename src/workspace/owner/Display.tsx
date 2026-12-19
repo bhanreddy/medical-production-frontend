@@ -359,7 +359,7 @@ export function locationFields(businesses: Row[], d: Row, required = false) {
   const business = businesses.find((b) => b.id === d.business_id);
   return [
     select('business_id', 'Business', options(active(businesses)), required, {
-      clear: ['branch_id', 'role'],
+      clear: ['branch_id', 'role', 'additional_roles'],
     }),
     select('branch_id', 'Branch', options(active(business?.branches)), false, {
       when: (r) => !!r.business_id,

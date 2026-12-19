@@ -1,13 +1,14 @@
+import { useShopAction } from '@/workspace/work/context';
 import { useState } from 'react';
 import { Plus, ShoppingCart } from 'lucide-react-native';
 import { Page, Panel, T, Act, Table, Field, Dialog, Problem, Status, Line, go } from '@/workspace/ui';
-import { useJob, useRole, useGet, date, type Row } from '@/workspace/data';
+import { useJob, useGet, date, type Row } from '@/workspace/data';
 import { MedicineSearch } from '@/workspace/MedicineSearch';
 import { shortbookApi } from '@/api/shortbook';
 export default function Shortbook() {
   const query = useGet<Row[]>('/shortbook'),
     job = useJob(),
-    owner = useRole() === 'OWNER';
+    owner = useShopAction('medical.inventory.manage');
   const [action, open] = useState(''),
     [medicine, set] = useState<Row>({}),
     [qty, change] = useState('10');

@@ -12,6 +12,7 @@ export function Picker({
   label,
   options,
   value,
+  selected,
   onChange,
   empty,
   staff,
@@ -20,6 +21,7 @@ export function Picker({
   label: string;
   options?: Option[];
   value?: string;
+  selected?: string[];
   onChange: (s: string) => void;
   empty?: string;
   staff?: boolean;
@@ -33,6 +35,11 @@ export function Picker({
   const q = useDelay(search.trim()),
     employees = useListPage('/owner/employees', { ...params, q: q || undefined }, page, !!staff && open);
   const name =
+    (selected &&
+      options
+        ?.filter((o) => selected.includes(o.value))
+        .map((o) => o.label)
+        .join(', ')) ||
     options?.find((o) => o.value === value)?.label ||
     (picked?.value === value ? picked?.label : undefined);
   const results = staff
@@ -73,7 +80,7 @@ export function Picker({
       >
         <Line style={{ flexWrap: 'nowrap' }}>
           <T size={13} style={grow}>
-            {name || empty || 'Select'}
+            {name || empty || (selected ? 'Choose roles' : 'Select')}
           </T>
           <Icon size={16} color={c.text.secondary} />
         </Line>
@@ -100,21 +107,29 @@ export function Picker({
               }}
             />
           )}
-          {empty && (
-            <Act label={empty} kind="quiet" onPress={() => choose({ value: '', label: empty })} />
-          )}
+          {empty && <Act label={empty} kind="quiet" onPress={() => choose({ value: '', label: empty })} />}
           <Status query={staff ? employees : { error: null, isPending: false, refetch: () => {} }}>
             {!results.length && <Empty text="No matches" />}
-            {(staff ? results : results.slice((page - 1) * 15, page * 15)).map((o) => (
-              <Act
-                key={o.value}
-                label={o.label}
-                icon={value === o.value ? Check : undefined}
-                kind={value === o.value ? 'soft' : 'quiet'}
-                onPress={() => choose(o)}
-              />
-            ))}
+            {(staff ? results : results.slice((page - 1) * 15, page * 15)).map((o) =>
+              selected ? (
+                <Tick
+                  key={o.value}
+                  label={o.label}
+                  checked={selected.includes(o.value)}
+                  change={() => onChange(o.value)}
+                />
+              ) : (
+                <Act
+                  key={o.value}
+                  label={o.label}
+                  icon={value === o.value ? Check : undefined}
+                  kind={value === o.value ? 'soft' : 'quiet'}
+                  onPress={() => choose(o)}
+                />
+              ),
+            )}
             {pages > 1 && <Pager page={page} pages={pages} setPage={turn} />}
+            {selected && <Act label="Done" onPress={() => set(false)} />}
           </Status>
         </Col>
       )}
@@ -128,6 +143,7 @@ function Tick({ label, checked, change }: { label: string; checked: boolean; cha
     <Pressable
       accessibilityRole="checkbox"
       accessibilityLabel={label}
+      aria-checked={checked}
       accessibilityState={{ checked }}
       onPress={change}
       style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: theme.spacing.sm }}
@@ -161,19 +177,22 @@ function Inputs({ fields, draft, set }: { fields: Spec[]; draft: Row; set: (r: R
         .filter((f) => !f.when || f.when(draft))
         .map((f) => {
           const label =
-            f.label +
-            (['money', 'adjustment'].includes(f.kind) ? ' (₹)' : '') +
-            (f.required ? ' *' : '');
+            f.label + (['money', 'adjustment'].includes(f.kind) ? ' (₹)' : '') + (f.required ? ' *' : '');
           const v = draft[f.key];
           function change(value: unknown) {
             const updated = { ...draft, [f.key]: value };
             if (value !== v)
               f.clear?.forEach((key) => {
-                updated[key] = '';
+                updated[key] = Array.isArray(updated[key])
+                  ? []
+                  : typeof updated[key] === 'boolean'
+                    ? false
+                    : '';
               });
             set(updated);
           }
-          const full = small || ['group', 'lines', 'multi', 'notes', 'employee'].includes(f.kind);
+          const full =
+            small || (!f.collapsible && ['group', 'lines', 'multi', 'notes', 'employee'].includes(f.kind));
           const hints: Record<string, string> = {
             date: 'YYYY-MM-DD',
             time: 'HH:mm',
@@ -182,12 +201,18 @@ function Inputs({ fields, draft, set }: { fields: Spec[]; draft: Row; set: (r: R
             adjustment: 'e.g. -250.00',
           };
           return (
-            <Col
-              key={f.key}
-              style={{ flexBasis: full ? '100%' : '46%', flexGrow: 1, gap: theme.spacing.xs }}
-            >
+            <Col key={f.key} style={{ flexBasis: full ? '100%' : '46%', flexGrow: 1, gap: theme.spacing.xs }}>
               {f.kind === 'toggle' ? (
                 <Tick label={label} checked={v} change={() => change(!v)} />
+              ) : f.kind === 'multi' && f.collapsible ? (
+                <Picker
+                  label={label}
+                  options={f.options}
+                  selected={v || []}
+                  onChange={(key) =>
+                    change(v?.includes(key) ? v.filter((x: string) => x !== key) : [...(v || []), key])
+                  }
+                />
               ) : f.kind === 'multi' ? (
                 <Col style={{ gap: theme.spacing.xs }}>
                   <T bold>{label}</T>
@@ -199,9 +224,7 @@ function Inputs({ fields, draft, set }: { fields: Spec[]; draft: Row; set: (r: R
                           checked={v.includes(o.value)}
                           change={() =>
                             change(
-                              v.includes(o.value)
-                                ? v.filter((x: string) => x !== o.value)
-                                : [...v, o.value],
+                              v.includes(o.value) ? v.filter((x: string) => x !== o.value) : [...v, o.value],
                             )
                           }
                         />
@@ -233,9 +256,7 @@ function Inputs({ fields, draft, set }: { fields: Spec[]; draft: Row; set: (r: R
                           <Inputs
                             fields={f.fields!}
                             draft={r}
-                            set={(newRow) =>
-                              change(v.map((old: Row, j: number) => (i === j ? newRow : old)))
-                            }
+                            set={(newRow) => change(v.map((old: Row, j: number) => (i === j ? newRow : old)))}
                           />
                         </Col>
                       ))}
@@ -267,6 +288,9 @@ function Inputs({ fields, draft, set }: { fields: Spec[]; draft: Row; set: (r: R
                   number={['number', 'decimal', 'money'].includes(f.kind)}
                   multiline={f.kind === 'notes'}
                   autoCorrect={false}
+                  {...(f.kind === 'password'
+                    ? { revealPassword: true, autoComplete: 'new-password' as const }
+                    : {})}
                   {...(f.kind === 'email' ? { keyboardType: 'email-address' as const } : {})}
                 />
               )}

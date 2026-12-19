@@ -82,14 +82,14 @@ function NativePin() {
     if (!user?.id || Platform.OS === 'web') return;
     let active = true;
     void (async () => {
-      let value = await SecureStore.getItemAsync(key);
-      const old = store.getString(PIN_HASH_KEY);
-      if (!value && old) {
-        await SecureStore.setItemAsync(key, old);
-        value = old;
-      }
-      if (old) store.delete(PIN_HASH_KEY);
+      const value = await SecureStore.getItemAsync(key);
+      // A restored session cannot enrol a new PIN or inherit another account's PIN.
+      if (store.getString(PIN_HASH_KEY)) store.delete(PIN_HASH_KEY);
       if (!active) return;
+      if (!value && !useAuthStore.getState().canEnrollPin) {
+        logout();
+        return;
+      }
       setMode(value ? 'verify' : 'set');
       setStatusText(value ? '' : 'Create a 4-digit PIN');
       setReady(true);

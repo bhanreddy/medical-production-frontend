@@ -16,9 +16,12 @@ function load(filename, dependencies = {}) {
   new Function('exports', 'require', code)(exports, (name) => dependencies[name] || require(name));
   return exports;
 }
+const model = load('owner/model', { '../dates': load('dates') });
+const { staffLoginFields, staffLoginBody, additionalRoles, editAccessFields, editStaffBody } = load(
+  'owner/staffLogin',
+  { './model': model },
+);
 const {
-  canUseMedical,
-  availablePermissions,
   revenueCoverage,
   amount,
   paise,
@@ -30,9 +33,126 @@ const {
   group,
   days,
   nextStage,
-  rolesByType,
+
   localDateTime,
-} = load('owner/model', { '../dates': load('dates') });
+} = model;
+
+test('employee edits preserve the login and roles unless explicitly changed', () => {
+  const staff = {
+    status: 'ACTIVE',
+    primary_role: 'MEDICAL_OPERATOR',
+    additional_roles: ['MEDICAL_SUPERVISOR'],
+    user_id: 'existing',
+    login_email: 'original@example.invalid',
+    account_role: 'STAFF',
+  };
+  const submit = (patch) => {
+    const draft = { ...staff, ...patch };
+    const specs = editAccessFields(staff, ['MEDICAL_OPERATOR', 'MEDICAL_SUPERVISOR'], draft);
+    return editStaffBody(staff, payload(specs, draft, staff));
+  };
+  assert.deepEqual(submit({ edit_login: false, password: 'stale secret' }), {});
+  assert.deepEqual(submit({ edit_login: true, password: '', confirm_password: '' }), {});
+  assert.deepEqual(submit({ edit_login: true, login_email: ' new@example.invalid ' }), {
+    login_email: 'new@example.invalid',
+  });
+  assert.deepEqual(submit({ additional_roles: [] }), {
+    primary_role: 'MEDICAL_OPERATOR',
+    additional_roles: [],
+  });
+  assert.deepEqual(
+    submit({
+      primary_role: 'MEDICAL_SUPERVISOR',
+      additional_roles: ['MEDICAL_SUPERVISOR', 'MEDICAL_OPERATOR'],
+    }),
+    { primary_role: 'MEDICAL_SUPERVISOR', additional_roles: ['MEDICAL_OPERATOR'] },
+  );
+  const password = ' another password ';
+  assert.throws(() => submit({ edit_login: true, password }), /Confirm new password/);
+  assert.throws(() => submit({ edit_login: true, password, confirm_password: 'wrong' }), /do not match/);
+  assert.deepEqual(submit({ edit_login: true, password, confirm_password: password }), { password });
+});
+
+test('existing staff can receive a first login and protected owner edits never send credentials', () => {
+  const staff = { status: 'ACTIVE', primary_role: 'DOCTOR', additional_roles: [] };
+  const draft = { ...staff, edit_login: true, login_email: 'new@example.invalid', owner_access: true };
+  const fields = editAccessFields(staff, ['DOCTOR', 'NURSE'], draft);
+  assert.throws(() => payload(fields, draft), /New password.*Required/);
+  const body = editStaffBody(
+    staff,
+    payload(fields, { ...draft, password: 'new secret', confirm_password: 'new secret' }),
+  );
+  assert.deepEqual(body, { login_email: draft.login_email, password: 'new secret', owner_access: true });
+  const owner = { ...staff, user_id: 'owner', owner_access: true, account_role: 'OWNER' };
+  const specs = editAccessFields(owner, ['DOCTOR', 'NURSE'], draft, 'owner');
+  const attempted = payload(specs, { ...draft, additional_roles: ['NURSE'], password: 'new secret' });
+  assert.deepEqual(editStaffBody(owner, attempted), { primary_role: 'DOCTOR', additional_roles: ['NURSE'] });
+});
+
+test('staff logins require matching passwords and preserve the exact typed password', () => {
+  const draft = { login_method: 'password', email: ' qa@example.invalid ', password: ' pass phrase ' };
+  const submit = (changes) => {
+    const row = { ...draft, ...changes };
+    return staffLoginBody(payload(staffLoginFields(row), row));
+  };
+  assert.throws(() => submit({ email: '' }), /Login email.*Required/);
+  assert.throws(() => submit({ email: 'invalid' }), /valid email/);
+  assert.throws(() => submit({ password: 'short' }), /at least 8/);
+  assert.throws(() => submit({ password: 'x'.repeat(129) }), /up to 128/);
+  assert.throws(() => submit({ password: ' '.repeat(8), confirm_password: ' '.repeat(8) }), /spaces/);
+  assert.throws(() => submit({}), /Confirm password.*Required/);
+  assert.throws(() => submit({ confirm_password: 'pass phrase' }), /do not match/);
+  assert.deepEqual(submit({ confirm_password: draft.password }), {
+    email: 'qa@example.invalid',
+    password: draft.password,
+    invite_auth_user: false,
+  });
+});
+
+test('staff roles share one account and owner access requires an explicit choice', () => {
+  const field = additionalRoles(['MEDICAL_OPERATOR', 'MEDICAL_SUPERVISOR'], 'MEDICAL_OPERATOR');
+  assert.deepEqual(
+    field.options.map((o) => o.value),
+    ['MEDICAL_SUPERVISOR'],
+  );
+  const draft = {
+    login_method: 'owner',
+    email: 'stale@example.invalid',
+    password: 'hidden',
+    additional_roles: ['MEDICAL_SUPERVISOR'],
+  };
+  const body = payload([field, ...staffLoginFields(draft)], draft);
+  assert.deepEqual(staffLoginBody(body, 'owner-id'), {
+    user_id: 'owner-id',
+    invite_auth_user: false,
+    owner_access: true,
+    additional_roles: draft.additional_roles,
+  });
+  assert.deepEqual(staffLoginBody({ ...body, login_method: 'none', owner_access: true }), {
+    invite_auth_user: false,
+    additional_roles: draft.additional_roles,
+  });
+  const invite = { login_method: 'invite', owner_access: true };
+  assert.throws(() => payload(staffLoginFields(invite, true), invite), /Email.*Required/);
+});
+
+test('only a new login can send a password, even with stale form values', () => {
+  const stale = { password: 'stale secret', confirm_password: 'stale secret', user_id: 'old' };
+  const submit = (row, doctor = false) =>
+    staffLoginBody(payload(staffLoginFields(row, doctor), { ...stale, ...row }));
+  const defaults = draftFor(staffLoginFields({}));
+  assert.equal(defaults.login_method, 'invite');
+  assert.throws(() => submit(defaults), /Email.*Required/);
+  assert.deepEqual(submit(defaults, true), { invite_auth_user: false });
+  assert.deepEqual(submit({ login_method: 'none' }), { invite_auth_user: false });
+  assert.deepEqual(submit({ login_method: 'invite', email: 'new@example.invalid' }), {
+    email: 'new@example.invalid',
+    invite_auth_user: true,
+  });
+  assert.throws(() => submit({ login_method: 'link', user_id: '' }), /Existing user ID/);
+  assert.deepEqual(submit({ login_method: 'link' }), { invite_auth_user: false, user_id: 'old' });
+  assert.deepEqual(staffLoginBody({ ...stale, employee_id: 'doctor' }), { employee_id: 'doctor' });
+});
 
 test('revenue availability follows the chosen business and the hospital integration status', () => {
   const hospital = { business_type: 'HOSPITAL' },
@@ -45,24 +165,32 @@ test('revenue availability follows the chosen business and the hospital integrat
   assert.equal(revenueCoverage(both, hospital, true), 'full');
 });
 
-test('central staff access follows active medical assignments, with legacy POS fallback', () => {
-  const hospital = { status: 'ACTIVE', primary_business_type: 'HOSPITAL', assignments: [] };
-  const dual = { ...hospital, assignments: [{ business_type: 'MEDICAL', is_active: true }] };
-  assert.equal(canUseMedical('RECEPTIONIST', dual), false);
-  assert.equal(canUseMedical('DOCTOR', hospital), false);
-  assert.equal(canUseMedical('DOCTOR', dual), true);
-  assert.equal(canUseMedical('CASHIER', { ...dual, status: 'RESIGNED' }), false);
-  assert.equal(canUseMedical('PHARMACIST', undefined, { response: { status: 404 } }), true);
-  assert.equal(canUseMedical('PHARMACIST', undefined, { response: { status: 403 } }), false);
-  assert.equal(canUseMedical('DOCTOR', undefined, new Error('Offline')), false);
+test('workspaces deny missing access and check permissions and module switches', () => {
+  const { permits } = load('work/policy');
+  const w = {
+    business_type: 'MEDICAL',
+    permissions: ['medical.pos.operate', 'clinical.nursing'],
+    modules: [],
+  };
+  assert.equal(permits(undefined, '/billing/new'), false);
+  assert.equal(permits(w, '/billing/new'), true);
+  assert.equal(permits(w, '/owner/employees'), false);
+  assert.equal(permits(w, '/work/constructor'), false);
+  assert.equal(permits(w, '/work/__proto__'), false);
+  assert.equal(permits(w, '/inventory/add'), false);
+  assert.equal(permits(w, '/work/nursing'), false);
+  assert.equal(permits({ ...w, modules: ['outpatient'] }, '/work/nursing'), false);
+  const nurse = {
+    business_type: 'HOSPITAL',
+    permissions: ['clinical.chart', 'clinical.nursing'],
+    modules: ['outpatient'],
+  };
+  assert.equal(permits(nurse, '/work/nursing'), true);
+  assert.equal(permits(nurse, '/work/clinical'), false);
+  assert.equal(permits(nurse, '/work/icu'), false);
+  assert.equal(permits(w, '/hospital/visits'), false);
 });
-test('permissions and lifecycle expose only valid owner actions', () => {
-  assert.deepEqual(rolesByType.HOSPITAL, ['RECEPTIONIST', 'DOCTOR', 'OWNER']);
-  assert.equal(
-    availablePermissions('OWNER').some((p) => p.startsWith('clinical.')),
-    false,
-  );
-  assert.ok(availablePermissions('DOCTOR').includes('clinical.prescribe'));
+test('payroll lifecycle exposes only valid owner actions', () => {
   assert.deepEqual(nextStage, {
     DRAFT: 'calculate',
     CALCULATED: 'review',
@@ -76,8 +204,7 @@ test('integer paise round trips and no precision loss on a partial payment', () 
   assert.equal(paise('-0.09', true), -9);
   assert.equal(amount(4250010 - 12345), '₹42,376.65');
   assert.equal(amount(null), '—');
-  for (const input of ['-1', 'NaN', '1.005', '1e3', '9999999999999999.99'])
-    assert.throws(() => paise(input));
+  for (const input of ['-1', 'NaN', '1.005', '1e3', '9999999999999999.99']) assert.throws(() => paise(input));
 });
 test('hidden and unrelated fields never reach a write, including permissions and org IDs', () => {
   const fields = [
@@ -115,12 +242,8 @@ test('attendance uses real local instants and permits overnight spans only in ch
   const row = payload(fields, { check_in_at: '2026-12-10 23:30', check_out_at: '2026-12-11 07:30' });
   assert.equal(Date.parse(row.check_out_at) - Date.parse(row.check_in_at), 8 * 3600000);
   assert.equal(localDateTime(row.check_in_at), '2026-12-10 23:30');
-  assert.throws(() =>
-    payload(fields, { check_in_at: '2026-12-10 23:30', check_out_at: '2026-12-10 07:30' }),
-  );
-  assert.throws(() =>
-    payload(fields, { check_in_at: '2026-02-31 09:00', check_out_at: '2026-03-04 10:00' }),
-  );
+  assert.throws(() => payload(fields, { check_in_at: '2026-12-10 23:30', check_out_at: '2026-12-10 07:30' }));
+  assert.throws(() => payload(fields, { check_in_at: '2026-02-31 09:00', check_out_at: '2026-03-04 10:00' }));
 });
 test('clinical schedule replacement needs at least one valid session', () => {
   const fields = [
@@ -141,4 +264,41 @@ test('editing a break retains server precision for unmodified check-in and check
   const fields = ['check_in_at', 'check_out_at'].map((k) => field(k, k, 'datetime'));
   const saved = { check_in_at: '2026-12-10T20:30:29.347Z', check_out_at: '2026-12-11T04:50:17.128Z' };
   assert.deepEqual(payload(fields, draftFor(fields, saved), saved), saved);
+});
+
+test('login uses account role, then the assigned workplace and effective permissions', () => {
+  const { accountHome, staffHome, permits } = load('work/policy');
+  assert.equal(accountHome('OWNER'), '/owner');
+  assert.equal(accountHome('OWNER', true), '/owner');
+  assert.equal(accountHome('SUPER_ADMIN'), '/admin/dashboard');
+  assert.equal(accountHome('STAFF'), '/work');
+  const hospital = {
+    business_type: 'HOSPITAL',
+    permissions: ['hospital.reception.operate', 'medical.pos.operate'],
+    modules: [],
+  };
+  const store = { ...hospital, business_type: 'MEDICAL' };
+  assert.equal(staffHome(hospital), '/hospital');
+  assert.equal(staffHome(store), '/dashboard');
+  assert.equal(staffHome({ ...hospital, permissions: ['hospital.queue'] }), '/work');
+  for (const path of ['/dashboard', '/billing', '/work/shop', '/owner'])
+    assert.equal(permits(hospital, path), false);
+  for (const path of [
+    '/hospital',
+    '/hospital/patients',
+    '/owner/roles',
+    '/settings/users',
+    '/admin/dashboard',
+  ])
+    assert.equal(permits(store, path), false);
+  assert.equal(permits(store, '/billing/new'), true);
+  assert.equal(permits(hospital, '/hospital/patients'), true);
+  assert.equal(permits(undefined, '/work'), false);
+});
+
+test('cashier financial details do not unlock a patient medication chart', () => {
+  const { permits } = load('work/policy');
+  const place = { business_type: 'MEDICAL', permissions: ['medical.pos.operate','medical.collections'] };
+  assert.equal(permits(place, '/patients/qa-customer'), true);
+  assert.equal(permits(place, '/patients/qa-customer/medications'), false);
 });

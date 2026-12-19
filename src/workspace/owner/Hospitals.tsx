@@ -1,15 +1,17 @@
 import React, { useState } from 'react';
 import { Plus } from 'lucide-react-native';
+import { useAuthStore } from '@/stores/authStore';
 import { Page, Line, Status, T, Tabs, Panel } from '../ui';
 import { type Row } from '../data';
 import { Stats } from '../Metrics';
 import { useResource } from './api';
 import { Edit } from './Forms';
-import { Facts, Jump, Records, Scope, active, options, type ScopeData } from './Display';
+import { Facts, Records, Section, Scope, active, options, type ScopeData } from './Display';
 import { amount, days, employee, field, numbers, repeated, select } from './model';
 import { address, email, hours, name, phone, zone } from './Organization';
 import { Expense } from './Finance';
-import { AddEmployee, StaffDetail } from './People';
+import { AddEmployee, StaffDetail, useRoleOptions } from './People';
+import { additionalRoles, loginDetails, staffLoginBody, staffLoginFields } from './staffLogin';
 
 const config = [
   name,
@@ -30,15 +32,27 @@ export function Hospitals() {
   const [tab, set] = useState('Overview');
   return (
     <Page title="Hospitals" subtitle="Hospital profiles, staffing and operating expenses">
-      <Tabs items={['Overview', 'Doctors', 'Reception', 'Expenses']} value={tab} onChange={set} />
+      <Tabs
+        items={['Overview', 'Doctors', 'Reception', 'Approvals', 'Expenses']}
+        value={tab}
+        onChange={set}
+      />
       <Scope
         key={tab}
         required
-        branch={tab === 'Expenses' || tab === 'Overview'}
+        branch={tab === 'Approvals' || tab === 'Expenses' || tab === 'Overview'}
         dates={tab === 'Expenses' || tab === 'Overview'}
         type="HOSPITAL"
       >
-        {(s) => (tab === 'Expenses' ? <Expenses scope={s} /> : <Hospital scope={s} tab={tab} />)}
+        {(s) =>
+          tab === 'Approvals' ? (
+            <Approvals scope={s} />
+          ) : tab === 'Expenses' ? (
+            <Expenses scope={s} />
+          ) : (
+            <Hospital scope={s} tab={tab} />
+          )
+        }
       </Scope>
     </Page>
   );
@@ -72,11 +86,6 @@ function Hospital({ scope, tab }: { scope: ScopeData; tab: string }) {
                   ['Completed', metrics.data.operational_metrics.completed_consultations ?? 0],
                   ['Collections', amount(metrics.data.operational_metrics.hospital_collections_paise)],
                 ]}
-              />
-              <Jump
-                path="/hospital"
-                label="Open Hospital Reception workspace"
-                detail="Patients, appointments, live queues, revisits, billing, and collections"
               />
             </>
           ) : (
@@ -123,6 +132,8 @@ function Hospital({ scope, tab }: { scope: ScopeData; tab: string }) {
   );
 }
 function Doctors({ hospital, path }: { hospital: Row; path: string }) {
+  const ownerId = useAuthStore((s) => s.user?.id);
+  const roles = useRoleOptions();
   const branch = select('branch_id', 'Branch', options(active(hospital.branches)));
   return (
     <>
@@ -133,16 +144,19 @@ function Doctors({ hospital, path }: { hospital: Row; path: string }) {
           icon={Plus}
           path={path + '/doctors'}
           initial={{ consultation_fee_paise: hospital.hospital_profile?.default_consultation_fee_paise }}
-          fields={[
+          fields={(d) => [
             {
               ...employee,
               required: false,
+              clear: [...loginDetails, 'additional_roles'],
               params: { role: 'DOCTOR', status: 'ACTIVE' },
               hint: 'Choose a doctor to assign or enter a new name below.',
             },
             field('full_name', 'Full name', 'text', true, { when: (d) => !d.employee_id, min: 2 }),
-            { ...email, when: (d) => !d.employee_id },
             { ...phone, when: (d) => !d.employee_id },
+            ...(!d.employee_id
+              ? [additionalRoles(roles.HOSPITAL, 'DOCTOR'), ...staffLoginFields(d, true)]
+              : []),
             branch,
             field('registration_number', 'Registration number', 'text', true),
             field('registration_authority', 'Registration authority'),
@@ -151,6 +165,8 @@ function Doctors({ hospital, path }: { hospital: Row; path: string }) {
             field('revisit_fee_paise', 'Revisit fee', 'money'),
             duration,
           ]}
+          body={(data) => staffLoginBody(data, ownerId)}
+          message={(r) => (r.login_created ? 'Doctor added. Login created.' : 'Doctor saved.')}
         />
       </Line>
       <Records
@@ -180,13 +196,7 @@ function Doctors({ hospital, path }: { hospital: Row; path: string }) {
               />
               <Records
                 rows={schedules}
-                columns={[
-                  'day_of_week',
-                  'start_time',
-                  'end_time',
-                  'consultation_fee_paise',
-                  'max_patients',
-                ]}
+                columns={['day_of_week', 'start_time', 'end_time', 'consultation_fee_paise', 'max_patients']}
                 empty="No scheduled sessions"
               />
               <Edit
@@ -239,6 +249,82 @@ function Expenses({ scope }: { scope: ScopeData }) {
           columns={['expense_date', 'category', 'description', 'payment_mode', 'amount']}
         />
       </Status>
+    </>
+  );
+}
+
+function Approvals({ scope }: { scope: ScopeData }) {
+  const branch =
+    scope.branch || (scope.business?.branches?.length === 1 ? scope.business.branches[0] : undefined);
+  const params = { hospital_id: scope.business?.id, branch_id: branch?.id };
+  const refunds = '/hospital/billing/refunds';
+  const closings = '/hospital/collections/reconciliation';
+  const refundList = useResource<Row[]>(refunds, params, !!branch);
+  const closingList = useResource<Row[]>(closings, params, !!branch);
+  if (!branch) return <T muted>Choose a branch to review cash closings and refund requests.</T>;
+  return (
+    <>
+      <Section title={'Refund requests · ' + branch.name}>
+        <Status query={refundList}>
+          <Records
+            rows={refundList.data?.filter((r) => r.status === 'PENDING_APPROVAL')}
+            empty="No pending refunds"
+            columns={['invoice_number', 'requested_amount_paise|Amount', 'refund_method', 'reason']}
+            inline={(r) => (
+              <Line>
+                {['Approve', 'Reject'].map((action) => (
+                  <Edit
+                    key={action}
+                    label={action + ' refund'}
+                    danger={action === 'Reject'}
+                    path={refunds + '/' + r.id + '/review'}
+                    note={
+                      action +
+                      ' ' +
+                      amount(r.requested_amount_paise) +
+                      ' for invoice ' +
+                      r.invoice_number +
+                      '?'
+                    }
+                    body={() => ({ ...params, action: action.toUpperCase() })}
+                  />
+                ))}
+              </Line>
+            )}
+          />
+        </Status>
+      </Section>
+      <Section title={'Cash closings · ' + branch.name}>
+        <Status query={closingList}>
+          <Records
+            rows={closingList.data?.filter((r) => r.status === 'SUBMITTED' && r.receptionist_employee_id)}
+            empty="No closings awaiting verification"
+            columns={[
+              'reconciliation_date|Date',
+              'receptionist_name',
+              'expected_cash_paise|Expected',
+              'actual_cash_paise|Actual',
+              'discrepancy_paise',
+            ]}
+            inline={(r) => (
+              <Edit
+                label="Verify closing"
+                path={closings + '/' + r.id + '/verify'}
+                note={
+                  'Verify ' +
+                  amount(r.actual_cash_paise) +
+                  ' submitted by ' +
+                  r.receptionist_name +
+                  ' on ' +
+                  r.reconciliation_date +
+                  '?'
+                }
+                body={() => params}
+              />
+            )}
+          />
+        </Status>
+      </Section>
     </>
   );
 }

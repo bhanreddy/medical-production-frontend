@@ -32,6 +32,8 @@ import {
   ScrollReveal,
 } from '@/workspace/ui';
 import { Interaction } from '@/workspace/Interaction';
+import { useWork } from '@/workspace/work/context';
+import { WorkHome } from '@/workspace/work/Work';
 import { Chart } from '@/workspace/Metrics';
 const money = (value: unknown) => '₹' + Math.round(Number(value) || 0).toLocaleString('en-IN');
 const actions = [
@@ -41,6 +43,10 @@ const actions = [
   ['View reports', '/reports', Wallet],
 ] as const;
 export default function Dashboard() {
+  return useWork().active ? <WorkHome /> : <ClinicDashboard />;
+}
+
+function ClinicDashboard() {
   const { small, phone, width, c, muted, subtle, wide, dark } = useSpace(),
     [area, toggle] = useState(true),
     [selected, set] = useState(day());

@@ -7,10 +7,7 @@ const fs = require('node:fs'),
 const root = path.resolve(process.argv[2] || 'dist');
 assert(fs.existsSync(path.join(root, 'index.html')), 'Export Expo Web first');
 const server = http.createServer((req, res) => {
-  const file = path.resolve(
-    root,
-    '.' + decodeURIComponent(new URL(req.url, 'http://localhost').pathname),
-  );
+  const file = path.resolve(root, '.' + decodeURIComponent(new URL(req.url, 'http://localhost').pathname));
   const f =
     file.startsWith(root + path.sep) && fs.statSync(file, { throwIfNoEntry: false })?.isFile()
       ? file
@@ -28,6 +25,68 @@ const server = http.createServer((req, res) => {
   fs.createReadStream(f).pipe(res);
 });
 const { responses, user, med } = require('./fixtures.cjs');
+const staffSuite = process.argv.includes('--staff');
+function workplaces(role) {
+  const self = [
+    'self.profile.read',
+    'self.attendance.mark',
+    'self.leaves.request',
+    'self.salary.read',
+    'self.payslip.download',
+  ];
+  const shop = {
+    business_type: 'MEDICAL',
+    name: 'River pharmacy',
+    branch: 'High Street',
+    branch_id: 'high',
+    roles: [role === 'VIEWER' ? 'VIEWER' : 'CASHIER'],
+    modules: [],
+    pending: [],
+    employee_id: 'staff',
+    permissions: [
+      'medical.inventory.read',
+      ...self,
+      ...(role === 'VIEWER' ? [] : ['medical.pos.operate', 'medical.tasks']),
+    ],
+  };
+  const ward = {
+    business_type: 'HOSPITAL',
+    business_id: 'hospital',
+    name: 'River Hospital',
+    branch: 'Main wing',
+    branch_id: 'main',
+    roles: [role === 'STAFF' ? 'NURSE' : role],
+    employee_id: 'staff',
+    modules: ['outpatient', 'inpatient', 'acute'],
+    pending: [],
+    permissions: [
+      ...self,
+      ...(role === 'STAFF'
+        ? ['clinical.chart', 'clinical.nursing', 'clinical.acute']
+        : [
+            'hospital.queue',
+            'hospital.reception.operate',
+            'hospital.billing',
+            'hospital.reports.read',
+            'hospital.collections',
+          ]),
+    ],
+  };
+  return {
+    version: role,
+    staff_workplaces:
+      ownerSuite && role === 'OWNER'
+        ? [
+            {
+              ...ward,
+              roles: ['DOCTOR'],
+              permissions: [...self, 'hospital.doctor.operate', 'clinical.chart'],
+            },
+          ]
+        : undefined,
+    workplaces: role === 'STAFF' ? [ward, shop] : [role === 'RECEPTIONIST' || role === 'OWNER' ? ward : shop],
+  };
+}
 const ownerSuite = process.argv.includes('--owner');
 const { checkSidebar } = require('./sidebar-smoke.cjs');
 const { fixtures, checkOwner } = require('./owner-smoke.cjs');
@@ -50,13 +109,19 @@ async function run() {
   });
   try {
     const phone = process.argv.includes('--phone') || process.env.QA_PHONE === '1';
-    const viewport = phone ? { width: 390, height: 844 } : { width: 1440, height: 920 };
+    const viewport = phone
+      ? { width: process.argv.includes('--sidebar') ? 360 : 390, height: 844 }
+      : { width: 1440, height: 920 };
     const page = await browser.newPage({
       serviceWorkers: 'block',
       viewport,
       hasTouch: phone,
       reducedMotion: 'reduce',
     });
+    if (process.env.QA_SLOW_PHONE && phone) {
+      const session = await page.context().newCDPSession(page);
+      await session.send('Emulation.setCPUThrottlingRate', { rate: 4 });
+    }
     await page.routeWebSocket('**/*', (ws) => ws.close());
     page.setDefaultTimeout(6000);
     page.on('pageerror', (e) => errors.push(e.message));
@@ -65,6 +130,7 @@ async function run() {
         errors.push(m.text().slice(0, 200));
     });
     let failSale = false;
+    let droppedKey;
     const site = 'http://127.0.0.1:' + server.address().port;
     await page.route('**/*', async (route) => {
       const request = route.request(),
@@ -80,7 +146,18 @@ async function run() {
           },
         });
       if (request.method() !== 'GET') writes.push([p, request.postData()]);
-      if (p === '/sales' && request.method() === 'POST' && failSale) return route.abort('failed');
+      if (p === '/sales' && request.method() === 'POST' && failSale) {
+        droppedKey = request.headers()['x-idempotency-key'];
+        return route.abort('failed');
+      }
+      if (p === '/sales/recover' && request.method() === 'POST') {
+        const matched = droppedKey && droppedKey === request.headers()['x-idempotency-key'];
+        return route.fulfill({
+          status: matched ? 200 : 409,
+          json: { data: { status: matched ? 'cancelled' : 'unknown' } },
+          headers: { 'access-control-allow-origin': '*' },
+        });
+      }
       if (p === '/employee/profile' && !ownerSuite) {
         return route.fulfill({
           status: 404,
@@ -89,11 +166,47 @@ async function run() {
         });
       }
       const body =
-        ownerSuite && Object.hasOwn(fixtures, p)
-          ? { data: fixtures[p] }
-          : p === '/sales' && request.method() === 'POST'
-            ? { data: { id: 'receipt' } }
-            : responses[p];
+        p === '/hospital/reception/context'
+          ? {
+              data: {
+                hospitals: [{ id: 'hospital', name: 'River Hospital' }],
+                branches: [{ id: 'main', business_id: 'hospital', name: 'Main wing' }],
+              },
+            }
+          : p === '/hospital/reception/dashboard'
+            ? { data: { patient_statistics: {}, doctor_statistics: {}, collection_statistics: {} } }
+            : p === '/auth/access'
+              ? { data: workplaces(user.role) }
+              : p === '/hospital/clinical/worklist'
+                ? {
+                    data: {
+                      visits: [
+                        {
+                          id: 'visit-1',
+                          patient_code: 'QA-101',
+                          full_name: 'Example Patient',
+                          visit_number: 'V-1',
+                          visit_status: 'REGISTERED',
+                          visit_date: '2026-12-18',
+                          assigned: true,
+                        },
+                      ],
+                    },
+                  }
+                : p === '/owner/roles/catalogue'
+                  ? {
+                      data: {
+                        permissions: { HOSPITAL: ['hospital.queue'], MEDICAL: ['medical.pos.operate'] },
+                        custom: [],
+                        credentials: [],
+                        modules: [],
+                      },
+                    }
+                  : ownerSuite && Object.hasOwn(fixtures, p)
+                    ? { data: fixtures[p] }
+                    : p === '/sales' && request.method() === 'POST'
+                      ? { data: { id: 'receipt' } }
+                      : responses[p];
       await route.fulfill({
         json: body || { data: [], pagination: { total: 0, totalPages: 1 } },
         headers: { 'access-control-allow-origin': '*' },
@@ -117,7 +230,7 @@ async function run() {
         .first()
         .waitFor({ state: 'attached', timeout: 4000 })
         .catch(() => {});
-      await page.waitForTimeout(430);
+      await page.waitForTimeout(process.env.QA_SLOW_PHONE && phone ? 1400 : 430);
       if (new URL(page.url()).pathname !== expected)
         errors.push(p + ' expected ' + expected + ', received ' + new URL(page.url()).pathname);
       if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 2))
@@ -144,19 +257,78 @@ async function run() {
     }
     await visit('/');
     await page.getByText('Welcome back', { exact: true }).waitFor();
-    async function login(role = 'OWNER') {
+    async function login(role = 'OWNER', clinic = false) {
       user.role = role;
-      await page.evaluate((u) => {
-        localStorage.setItem(
-          'med_pos_session_v2',
-          JSON.stringify({ accessToken: 'fixture', refreshToken: 'fake' }),
-        );
-        localStorage.setItem('med_pos_user', JSON.stringify({ ...u, clinicId: 'test' }));
-      }, user);
+      await page.evaluate(
+        ({ u, clinic }) => {
+          if (clinic)
+            sessionStorage.setItem('medpos-view', JSON.stringify({ id: 'test', name: 'Test Pharmacy' }));
+          else sessionStorage.removeItem('medpos-view');
+          localStorage.setItem(
+            'med_pos_session_v2',
+            JSON.stringify({ accessToken: 'fixture', refreshToken: 'fake' }),
+          );
+          localStorage.setItem('med_pos_user', JSON.stringify({ ...u, clinicId: 'test' }));
+        },
+        { u: user, clinic },
+      );
     }
     const btn = (label) => page.getByRole('button', { name: label, exact: true }).last();
     const count = (path) => writes.filter(([p]) => p === path).length;
     const last = (path) => JSON.parse(writes.findLast(([p]) => p === path)[1]);
+    if (process.argv.includes('--sidebar')) {
+      await checkSidebar({ page, visit, login, btn });
+      assert.deepEqual([...new Set(errors)], []);
+      console.log('Workspace isolation browser checks passed');
+      return;
+    }
+    if (staffSuite) {
+      await login('STAFF');
+      for (const width of [360, 768, 1440]) {
+        await page.setViewportSize({ width, height: 850 });
+        await visit('/work');
+        await page.getByText('Nursing station', { exact: true }).first().waitFor();
+        await visit('/work/nursing');
+        await btn('Open visit').click();
+        await btn('Add signed entry').click();
+        await page
+          .getByText(/Sign entry/)
+          .first()
+          .waitFor();
+        await visit('/work/icu');
+      }
+      await visit('/billing/new', '/403');
+      await visit('/owner/employees', '/403');
+      await visit('/work');
+      await btn('Choose workplace').click();
+      await btn('River pharmacy · High Street').click();
+      await page.waitForURL('**/dashboard');
+      await page.getByText('Counter & stock tasks', { exact: true }).first().waitFor();
+      await page.getByText('New sale', { exact: true }).last().click();
+      await page.waitForURL('**/billing/new');
+      assert.deepEqual([...new Set(errors)], []);
+      await btn('Choose workplace').click();
+      await btn('River Hospital · Main wing').click();
+      await page.waitForURL('**/work');
+      await page.getByText('Nursing station', { exact: true }).first().waitFor();
+      assert.equal(await page.getByText('New sale', { exact: true }).count(), 0);
+      await page.setViewportSize({ width: 360, height: 800 });
+      await btn('More').click();
+      await btn('Choose workplace').click();
+      await btn('River pharmacy · High Street').click();
+      await page.waitForURL('**/dashboard');
+      await btn('More').click();
+      await btn('Sign out').click();
+      await page.waitForURL('**/login');
+      await page.getByTestId('login-email').fill('qa@example.test');
+      await page.getByTestId('login-password').fill('samplepass');
+      await page.getByTestId('login-submit').click();
+      await page.waitForURL('**/work');
+      await page.getByText('Nursing station', { exact: true }).first().waitFor();
+      assert.deepEqual([...new Set(errors)], []);
+      console.log('Staff role browser checks passed');
+      return;
+    }
     if (ownerSuite) {
       await checkOwner({ page, visit, login, btn, count, last });
       assert.deepEqual([...new Set(errors)], []);
@@ -164,7 +336,7 @@ async function run() {
       return;
     }
     if (process.env.QA_PATHS) {
-      await login();
+      await login('SUPER_ADMIN', true);
       for (const p of process.env.QA_PATHS.split(',')) await visit(p);
     } else {
       await visit('/dashboard', '/login');
@@ -183,17 +355,18 @@ async function run() {
         await page.getByTestId('login-email').fill('qa@example.test');
         await page.getByTestId('login-password').fill('samplepass');
         await page.getByTestId('login-submit').click();
-        await page.waitForURL('**/dashboard');
+        await page.waitForURL('**/owner');
         assert.equal(count('/auth/v1/token'), 1);
       } else {
         await login();
-        await visit('/payment-return?merchantOrderId=test', '/dashboard');
+        await visit('/payment-return?merchantOrderId=test', '/owner');
       }
       assert.equal(count('/subscriptions/verify-payment'), 1);
       assert.equal(last('/subscriptions/verify-payment').merchant_order_id, 'test');
-      await visit(clinicReturn.slice(site.length), '/settings/billing');
+      await visit(clinicReturn.slice(site.length), '/owner/billing');
       assert.equal(last('/subscriptions/verify-payment').merchant_order_id, 'clinic123');
       assert.equal(count('/subscriptions/verify-payment'), 2);
+      await login('SUPER_ADMIN', true);
       for (const p of routes.filter(
         (x) =>
           !['/', '/login', '/register', '/reset-password', '/payment-return', '/403'].includes(x) &&
@@ -201,10 +374,10 @@ async function run() {
       ))
         await visit(p);
       for (const p of ['/pos', '/sales', '/patients', '/purchases/add']) await visit(p);
+      await login();
       await visit('/admin/users', '/403');
       await login('CASHIER');
-      for (const p of ['/settings/import', '/settings/users', '/settings/billing'])
-        await visit(p, '/403');
+      for (const p of ['/settings/import', '/settings/users', '/settings/billing']) await visit(p, '/403');
       await login('SUPER_ADMIN');
       for (const p of routes.filter((x) => x.startsWith('/admin'))) await visit(p);
       await visit('/admin/clinics');
@@ -213,7 +386,7 @@ async function run() {
       await btn('Exit clinic view').click();
       await page.waitForURL('**/admin/clinics');
       await checkSidebar({ page, visit, login, btn });
-      await login();
+      await login('SUPER_ADMIN', true);
       for (const width of [320, 390, 768]) {
         await page.setViewportSize({ width, height: 840 });
         await page.evaluate(
@@ -375,15 +548,20 @@ async function run() {
       await selectProduct();
       failSale = true;
       await page.getByTestId('confirm-sale').click();
-      await page.waitForTimeout(1600);
+      await page.getByTestId('recover-sale').waitFor();
+      assert.ok(droppedKey, 'interrupted checkout must carry a request key');
+      await page.keyboard.press('Control+Enter');
+      assert.equal(await page.getByTestId('confirm-sale').count(), 0);
+      await page.getByTestId('recover-sale').click();
+      await page.getByTestId('confirm-sale').waitFor();
+      assert.equal(count('/sales/recover'), 1);
       assert.equal(count('/sales'), 3, 'a dropped sale response must not replay a write');
       assert.ok(
         await page.getByText('QA medicine', { exact: true }).last().isVisible(),
         'failed sale keeps cart',
       );
       await login('VIEWER');
-      await visit('/billing/new');
-      await selectProduct();
+      await visit('/billing/new', '/403');
       await page.keyboard.press('Control+Enter');
       await page.waitForTimeout(300);
       assert.equal(count('/sales'), 3, 'keyboard shortcuts cannot bypass role checks');

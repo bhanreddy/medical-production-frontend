@@ -129,6 +129,7 @@ export function normalizeCustomer(raw: Record<string, unknown>): Customer {
 
 function paymentStatusBadge(status: unknown): string {
   const s = String(status ?? '').toLowerCase();
+  if (s === 'returned') return 'Returned';
   if (s === 'credit') return 'Credit';
   if (s === 'partial') return 'Partial';
   return 'Paid';
@@ -179,11 +180,11 @@ export const customersApi = {
     const res = await apiClient.get(`/customers/${id}/outstanding`);
     const raw = res.data.data ?? res.data;
     return {
-      totalOutstanding: Number(raw.totalOutstanding ?? raw.total_outstanding ?? 0),
-      invoices: (raw.invoices ?? []).map((s: Record<string, unknown>) => ({
+      totalOutstanding: Number(raw.outstanding_balance ?? raw.totalOutstanding ?? raw.total_outstanding ?? 0),
+      invoices: (raw.credit_sales ?? raw.invoices ?? []).map((s: Record<string, unknown>) => ({
         saleId: String(s.saleId ?? s.sale_id ?? s.id ?? ''),
         invoiceNumber: String(s.invoiceNumber ?? s.invoice_number ?? ''),
-        amount: Number(s.amount ?? s.net_amount ?? 0),
+        amount: Number(s.balance_due ?? s.amount ?? s.net_amount ?? 0),
         dueDate: String(s.dueDate ?? s.sale_date ?? ''),
         daysOverdue: Number(s.daysOverdue ?? s.days_overdue ?? 0),
       })),
