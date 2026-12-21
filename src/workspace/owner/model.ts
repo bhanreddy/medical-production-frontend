@@ -78,6 +78,7 @@ export type Kind =
   | 'multi'
   | 'select'
   | 'employee'
+  | 'employees'
   | 'lines'
   | 'group'
   | 'notes';
@@ -119,8 +120,18 @@ export const select = (
   });
 export const toggle = (key: string, label: string, initial = false) =>
   field(key, label, 'toggle', false, { defaultValue: initial });
-export const multi = (key: string, label: string, items: string[], initial: string[] = []) =>
-  field(key, label, 'multi', false, { options: choices(items), defaultValue: initial });
+export const multi = (
+  key: string,
+  label: string,
+  items: string[],
+  initial: string[] = [],
+  options: Partial<Spec> = {},
+) =>
+  field(key, label, 'multi', false, {
+    options: choices(items),
+    defaultValue: initial,
+    ...options,
+  });
 export const positive = (key: string, label: string) => field(key, label, 'money', true, { min: 1 });
 export const reason = field('reason', 'Reason', 'notes', true, { min: 3, max: 500 });
 export const employee = field('employee_id', 'Employee', 'employee', true);
@@ -142,7 +153,7 @@ export function draftFor(fields: Spec[], source: Row = {}): Row {
       result[f.key] = (v ?? (f.required ? [{}] : [])).map((r: Row) => draftFor(f.fields!, r));
     else if (f.kind === 'group') result[f.key] = draftFor(f.fields!, v);
     else if (f.kind === 'toggle') result[f.key] = v === 1 || v === true;
-    else if (f.kind === 'multi') result[f.key] = v ?? [];
+    else if (f.kind === 'multi' || f.kind === 'employees') result[f.key] = v ?? [];
     else if (v == null) result[f.key] = '';
     else if (f.kind === 'money' || f.kind === 'adjustment') result[f.key] = (Number(v) / 100).toFixed(2);
     else if (f.kind === 'datetime') result[f.key] = localDateTime(v);
@@ -208,7 +219,7 @@ export function payload(fields: Spec[], draft: Row, original: Row = {}): Row {
         const values = payload(f.fields!, v, original[f.key] || {});
         if (Object.keys(values).length) out[f.key] = { ...original[f.key], ...values };
       } else if (f.kind === 'lines') out[f.key] = v.map((r: Row) => payload(f.fields!, r));
-      else if (f.kind === 'multi' || f.kind === 'toggle') out[f.key] = v;
+      else if (f.kind === 'multi' || f.kind === 'employees' || f.kind === 'toggle') out[f.key] = v;
       else out[f.key] = convert(f, v);
     } catch (e) {
       throw Error(f.label + ' — ' + (e as Error).message);

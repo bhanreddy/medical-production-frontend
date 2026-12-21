@@ -1,5 +1,5 @@
-import React, { useState, type ReactNode } from 'react';
-import { View } from 'react-native';
+import React, { createContext, useContext, useState, type ReactNode } from 'react';
+import { View, type ViewStyle } from 'react-native';
 import { ArrowUpRight, ChevronRight, Download } from 'lucide-react-native';
 import {
   Act,
@@ -20,10 +20,11 @@ import {
   useSpace,
 } from '../ui';
 import { Interaction } from '../Interaction';
-import { date, day, isDay, money, useJob, type Row } from '../data';
+import { date, day, formatTime12, isDay, money, useJob, type Row } from '../data';
 import { amount, human, select, type Option } from './model';
 import { download, useResource } from './api';
 import { Picker } from './Forms';
+import { parseColumnSpec } from '../tableLayout';
 
 export function display(key: string, v: unknown): string {
   if (v == null || v === '') return '—';
@@ -50,15 +51,17 @@ export function display(key: string, v: unknown): string {
     );
   if (/_at$/.test(key) && !isNaN(+new Date(String(v))))
     return new Date(String(v)).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' });
+  if (/(?:_time|^time)$/.test(key) && typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(v.trim()))
+    return formatTime12(v);
   if (/^\d{4}-\d{2}-\d{2}/.test(String(v))) return date(String(v).slice(0, 10));
   return /^[A-Z]+(_[A-Z]+)+$/.test(String(v)) ? human(String(v)) : String(v);
 }
 export function State({ value }: { value: string }) {
   const tone = /^(ACTIVE|PRESENT|PAID|COMPLETED|FINALIZED|APPROVED|CHECKED_IN)$/i.test(value)
     ? 'success'
-    : /^(REJECTED|ABSENT|REVERSED|INACTIVE|RESIGNED|UNPAID)$/i.test(value)
+    : /^(REJECTED|ABSENT|REVERSED|INACTIVE|RESIGNED|UNPAID|CANCELLED|NO_SHOW)$/i.test(value)
       ? 'danger'
-      : /PENDING|PARTIALLY|LATE/.test(value)
+      : /PENDING|PARTIALLY|LATE|SKIPPED/i.test(value)
         ? 'warning'
         : 'primary';
   return <Badge tone={tone}>{human(value)}</Badge>;
@@ -67,20 +70,14 @@ export function State({ value }: { value: string }) {
 type Column = string | [string, (r: Row) => ReactNode, number?];
 function column(col: Column): [string, (r: Row) => ReactNode, number?] {
   if (typeof col !== 'string') return col;
-  const [key, title] = col.split('|');
+  const { key, title, weight } = parseColumnSpec(col);
   return [
     title || human(key),
     (r) => {
       if (key.endsWith('status') && r[key]) return <State value={r[key]} />;
-      const value = display(key, r[key]);
-      return key.endsWith('_paise') || key.endsWith('_inr') || key === 'amount' ? (
-        <T size={13} bold style={{ textAlign: 'right', fontVariant: ['tabular-nums'] }}>
-          {value}
-        </T>
-      ) : (
-        value
-      );
+      return display(key, r[key]);
     },
+    weight,
   ];
 }
 export function Facts({ row, keys }: { row?: Row | null; keys?: Column[] }) {
@@ -135,6 +132,8 @@ export function Records({
   title,
   action = 'View',
   inline,
+  actionsWeight,
+  drawer = false,
 }: {
   rows?: Row[];
   columns: Column[];
@@ -143,6 +142,8 @@ export function Records({
   title?: (r: Row) => string;
   action?: string;
   inline?: (r: Row) => ReactNode;
+  actionsWeight?: number;
+  drawer?: boolean;
 }) {
   const { wide, c, theme } = useSpace();
   const [selected, set] = useState<Row>(),
@@ -153,12 +154,13 @@ export function Records({
   const summary = cols.slice(1).filter(([label], i) => !details || i < 4 || /status/i.test(label));
   const current = selected?.id ? rows.find((r) => r.id === selected.id) : selected;
   function actions(r: Row) {
+    if (!details) {
+      return <View style={{ minWidth: 0, maxWidth: '100%' }}>{inline?.(r)}</View>;
+    }
     return (
-      <Line>
-        {inline?.(r)}
-        {details && (
-          <Act label={action} compact icon={ChevronRight} kind="soft" onPress={() => set(r)} />
-        )}
+      <Line style={{ gap: 6, minWidth: 0, maxWidth: '100%' }}>
+        {inline && <View style={{ flexShrink: 1, minWidth: 0, maxWidth: '100%' }}>{inline(r)}</View>}
+        <Act label={action} compact icon={ChevronRight} kind="soft" onPress={() => set(r)} />
       </Line>
     );
   }
@@ -168,7 +170,7 @@ export function Records({
       {wide ? (
         <Table
           data={rows}
-          columns={details || inline ? [...cols, ['Actions', actions, inline ? 2 : 1.1]] : cols}
+          columns={details || inline ? [...cols, ['Actions', actions, actionsWeight ?? (inline ? 2.2 : 1.1)]] : cols}
         />
       ) : (
         <Col style={{ gap: 0 }}>
@@ -219,38 +221,45 @@ export function Records({
         </Col>
       )}
       {current && details && (
-        <Dialog title={title?.(current) || 'Record details'} close={() => set(undefined)} maxWidth={760}>
+        <Dialog title={title?.(current) || 'Record details'} drawer={drawer} close={() => set(undefined)} maxWidth={760}>
           {details(current)}
         </Dialog>
       )}
     </>
   );
 }
+const SplitRow = createContext(false);
+
 export function Split({ children }: { children: ReactNode }) {
   const { wide, theme } = useSpace();
   return (
-    <Line style={{ alignItems: 'flex-start', gap: theme.spacing.lg }}>
-      {React.Children.map(
-        children,
-        (child) =>
-          child && (
-            <View style={{ flexBasis: wide ? '46%' : '100%', flexGrow: 1, minWidth: 0 }}>{child}</View>
-          ),
-      )}
-    </Line>
+    <SplitRow.Provider value={wide}>
+      <Line style={{ alignItems: wide ? 'stretch' : 'flex-start', gap: theme.spacing.lg }}>
+        {React.Children.map(
+          children,
+          (child) =>
+            child && (
+              <View style={{ flexBasis: wide ? '46%' : '100%', flexGrow: 1, minWidth: 0 }}>{child}</View>
+            ),
+        )}
+      </Line>
+    </SplitRow.Provider>
   );
 }
 export function Section({
   title,
   action,
+  style,
   children,
 }: {
   title: string;
   action?: ReactNode;
+  style?: ViewStyle;
   children: ReactNode;
 }) {
+  const stretched = useContext(SplitRow);
   return (
-    <Panel>
+    <Panel style={{ ...(stretched ? { flexGrow: 1 } : null), ...style }}>
       <Line>
         <T bold size={16} style={grow}>
           {title}

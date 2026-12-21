@@ -46,8 +46,9 @@ import { useTheme } from '@/theme/useTheme';
 import { useGlassPreferences } from '@/components/glass/LiquidGlass';
 import { router } from 'expo-router';
 import { format, parseISO, addMonths, startOfMonth, getDaysInMonth, addDays } from 'date-fns';
-import { day, isDay } from './dates';
+import { day, formatTime12, isDay, splitTime12, toTime24, type Meridiem } from './dates';
 import { msg, type Row } from './data';
+import { tableMinWidth, tableWidth } from './tableLayout';
 export const go = (path: string) => router.push(path as never);
 export const back = (fallback = '/dashboard') =>
   router.canGoBack() ? router.back() : router.replace(fallback as never);
@@ -541,6 +542,154 @@ export function Field({
     </Col>
   );
 }
+export function TimeInput({
+  label,
+  value,
+  onChange,
+  style,
+}: {
+  label: string;
+  value: string;
+  onChange: (v: string) => void;
+  style?: ViewStyle;
+}) {
+  const { c, theme, small } = useSpace();
+  const [focus, setFocus] = useState(false);
+  const initial = splitTime12(value || '');
+  const [text, setText] = useState(initial.text);
+  const [period, setPeriod] = useState<Meridiem>(initial.period);
+
+  useEffect(() => {
+    if (!value) {
+      if (!focus) setText('');
+      return;
+    }
+    if (/^([01]\d|2[0-3]):[0-5]\d$/.test(value.trim())) {
+      const next = splitTime12(value.trim());
+      setPeriod(next.period);
+      if (!focus) setText(next.text);
+    } else if (!focus) {
+      setText(value);
+    }
+  }, [value, focus]);
+
+  function handleTextChange(raw: string) {
+    setText(raw);
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      onChange('');
+      return;
+    }
+    const parsed24 = toTime24(trimmed, period);
+    if (parsed24) {
+      setPeriod(splitTime12(parsed24).period);
+      onChange(parsed24);
+    } else {
+      onChange(trimmed);
+    }
+  }
+
+  function handleBlur() {
+    setFocus(false);
+    const parsed24 = toTime24(text, period);
+    if (parsed24) {
+      const next = splitTime12(parsed24);
+      setText(next.text);
+      setPeriod(next.period);
+      if (parsed24 !== value) onChange(parsed24);
+    }
+  }
+
+  function handlePeriod(nextPeriod: Meridiem) {
+    setPeriod(nextPeriod);
+    const current24 = toTime24(text, period);
+    if (current24) {
+      const base12 = splitTime12(current24).text;
+      const converted24 = toTime24(base12, nextPeriod);
+      if (converted24) {
+        setText(base12);
+        onChange(converted24);
+      }
+    }
+  }
+
+  const resolved24 = /^([01]\d|2[0-3]):[0-5]\d$/.test((value || '').trim())
+    ? value.trim()
+    : toTime24(text, period);
+
+  return (
+    <Col style={{ gap: 5, ...style }}>
+      {!!label && (
+        <T bold size={12}>
+          {label}
+        </T>
+      )}
+      <Line style={{ flexWrap: 'nowrap', gap: 6, alignItems: 'center' }}>
+        <View style={grow}>
+          <TextInput
+            value={text}
+            accessibilityLabel={label}
+            onChangeText={handleTextChange}
+            onFocus={() => setFocus(true)}
+            onBlur={handleBlur}
+            autoCapitalize="none"
+            placeholder="09:00"
+            placeholderTextColor={c.text.secondary}
+            keyboardType="numbers-and-punctuation"
+            style={{
+              minHeight: 44,
+              fontSize: small ? 16 : 14,
+              fontFamily: theme.typography.family.medium,
+              color: c.text.primary,
+              backgroundColor: c.surface,
+              borderWidth: 1,
+              borderColor: focus ? c.primary : c.border,
+              borderRadius: 10,
+              paddingHorizontal: 12,
+              paddingVertical: 9,
+            }}
+          />
+        </View>
+        {(['AM', 'PM'] as const).map((p) => {
+          const active = period === p;
+          return (
+            <Pressable
+              key={p}
+              accessibilityRole="button"
+              accessibilityLabel={`${label.replace(/ \*$/, '')} ${p}`}
+              accessibilityState={{ selected: active }}
+              onPress={() => handlePeriod(p)}
+              style={({ pressed }) => ({
+                minHeight: 44,
+                minWidth: 48,
+                paddingHorizontal: 12,
+                borderRadius: 10,
+                borderWidth: 1,
+                alignItems: 'center',
+                justifyContent: 'center',
+                backgroundColor: active ? c.primary : pressed ? c.primaryLight : c.surface,
+                borderColor: active ? c.primary : c.border,
+              })}
+            >
+              <T bold size={13} color={active ? c.text.inverse : c.text.primary}>
+                {p}
+              </T>
+            </Pressable>
+          );
+        })}
+      </Line>
+      {resolved24 ? (
+        <T size={11} muted>
+          {formatTime12(resolved24)} · {resolved24} (24h)
+        </T>
+      ) : text.trim().length > 0 ? (
+        <T size={11} color={c.danger}>
+          Enter time as hh:mm (e.g. 09:00) and select AM or PM
+        </T>
+      ) : null}
+    </Col>
+  );
+}
 export function Choice({
   value,
   items,
@@ -585,7 +734,7 @@ export function Tabs({
   return (
     <Line style={{ gap: 6 }}>
       {items.map((x) => (
-        <Act compact key={x} kind={x === value ? 'soft' : 'outline'} label={x} onPress={() => onChange(x)} />
+        <Act compact key={x} kind={x === value ? 'solid' : 'outline'} label={x} onPress={() => onChange(x)} />
       ))}
     </Line>
   );
@@ -661,6 +810,7 @@ export function Dialog({
   close,
   open = true,
   drawer = false,
+  bleed = false,
   popover = false,
   backdropColor = '#0F172A66',
   maxWidth = 620,
@@ -672,6 +822,7 @@ export function Dialog({
   close: () => void;
   open?: boolean;
   drawer?: boolean;
+  bleed?: boolean;
   popover?: boolean;
   backdropColor?: string;
   maxWidth?: number;
@@ -680,7 +831,7 @@ export function Dialog({
   headerIcon?: ReactNode;
   children: ReactNode;
 }) {
-  const { c, dark, small, subtle, width } = useSpace(),
+  const { c, dark, small, subtle, width, height } = useSpace(),
     { reduceMotion } = useGlassPreferences(),
     insets = useSafeAreaInsets();
   // RN Web dispatches Escape to the topmost Modal via onRequestClose.
@@ -711,7 +862,7 @@ export function Dialog({
                 flex: 1,
                 justifyContent: drawer || popover ? 'flex-start' : 'center',
                 alignItems: drawer || popover ? 'flex-end' : 'center',
-                padding: drawer ? 0 : popover ? 12 : small ? 10 : 30,
+                padding: drawer ? 0 : popover ? 12 : small ? 10 : 18,
                 ...(popover ? { paddingTop: small ? 114 : 70 } : {}),
               }}
             >
@@ -730,7 +881,7 @@ export function Dialog({
                 style={{
                   width: drawer ? drawerWidth : '100%',
                   maxWidth: drawer ? drawerWidth : popover ? 360 : maxWidth,
-                  maxHeight: '100%',
+                  maxHeight: drawer ? '100%' : Math.max(320, height - (small ? 20 : 36)),
                   height: drawer ? '100%' : undefined,
                   backgroundColor: drawer ? c.background : c.surface,
                   borderRadius: drawer ? 0 : popover ? 12 : 16,
@@ -818,11 +969,11 @@ export function Dialog({
                 )}
                 <ScrollView
                   keyboardShouldPersistTaps="handled"
-                  style={drawer ? { flex: 1, backgroundColor: c.background } : undefined}
+                  style={drawer ? { flex: 1, backgroundColor: c.background } : { flexShrink: 1 }}
                   contentContainerStyle={{
-                    padding: popover || drawer ? 0 : 20,
-                    gap: popover || drawer ? 0 : 14,
-                    ...(drawer ? { flexGrow: 1, paddingBottom: Math.max(14, insets.bottom) } : {}),
+                    padding: popover || (drawer && bleed) ? 0 : 20,
+                    gap: popover || (drawer && bleed) ? 0 : 14,
+                    ...(drawer ? { flexGrow: 1, paddingBottom: Math.max(bleed ? 14 : 20, insets.bottom) } : {}),
                   }}
                 >
                   {children}
@@ -834,6 +985,7 @@ export function Dialog({
                       borderTopWidth: 1,
                       borderColor: c.border,
                       padding: 14,
+                      ...(drawer ? { backgroundColor: c.surface, paddingBottom: Math.max(14, insets.bottom) } : {}),
                     }}
                   >
                     <Act label="Cancel" kind="quiet" onPress={close} />
@@ -850,6 +1002,7 @@ export function Dialog({
   );
 }
 export type Column<T> = [string, (row: T, index: number) => ReactNode, number?];
+export { tableWidth };
 export function Table<T extends Row>({
   data,
   columns,
@@ -870,13 +1023,13 @@ export function Table<T extends Row>({
 }) {
   const { c, subtle } = useSpace(),
     [page, set] = useState(0),
+    [viewportWidth, setViewportWidth] = useState(0),
     max = Math.ceil(data.length / 30),
     p = Math.max(0, Math.min(page, max - 1));
   useEffect(() => set(0), [data.length]);
   // Keep headings and values aligned. Pan the table as a unit on narrow screens.
-  const minWidth =
-    columns.reduce((sum, [, , weight]) => sum + Math.max(68, Math.round((weight || 1) * 94)), 28) +
-    10 * (columns.length - 1);
+  const minWidth = tableMinWidth(columns.map(([, , weight]) => weight));
+  const innerWidth = tableWidth(viewportWidth, minWidth);
   const scroller = React.useRef<ScrollView>(null);
   useEffect(() => {
     scroller.current?.scrollTo({ x: 0, animated: false });
@@ -897,10 +1050,20 @@ export function Table<T extends Row>({
         ref={scroller}
         horizontal
         nestedScrollEnabled
+        onLayout={(e) => {
+          const next = Math.floor(e.nativeEvent.layout.width);
+          if (next > 0 && next !== viewportWidth) setViewportWidth(next);
+        }}
         style={{ flexGrow: 0 }}
         contentContainerStyle={{ flexGrow: 1 }}
       >
-        <Col style={{ flexGrow: 1, minWidth, gap: 0, flexBasis: 0 }}>
+        <Col
+          style={
+            viewportWidth > 0
+              ? { width: innerWidth, minWidth, gap: 0 }
+              : { flexGrow: 1, minWidth, gap: 0, flexBasis: 0 }
+          }
+        >
           <Line
             style={{
               paddingHorizontal: 14,
@@ -910,9 +1073,11 @@ export function Table<T extends Row>({
             }}
           >
             {columns.map(([name, , w]) => (
-              <T key={name} size={11} bold muted style={{ flex: w || 1 }}>
-                {name.toUpperCase()}
-              </T>
+              <View key={name} style={{ flex: w || 1, minWidth: 0 }}>
+                <T size={11} bold muted>
+                  {name.toUpperCase()}
+                </T>
+              </View>
             ))}
           </Line>
 
@@ -936,11 +1101,11 @@ export function Table<T extends Row>({
                   const value = render(r, i + p * 30);
                   return (
                     <View key={name} style={{ flex: w || 1, minWidth: 0 }}>
-                      <View style={{ minWidth: 0, flexShrink: 1 }}>
+                      <View style={{ minWidth: 0, flexShrink: 1, maxWidth: '100%' }}>
                         {React.isValidElement(value) ? (
                           value
                         ) : (
-                          <T bold={!j} size={13}>
+                          <T bold={!j} size={13} style={{ fontVariant: ['tabular-nums'] }}>
                             {value == null || value === '' ? '—' : String(value)}
                           </T>
                         )}

@@ -616,6 +616,7 @@ function Workspace({ admin, owner, clinic }: { admin?: boolean; owner?: boolean;
       <Dialog
         title={dialog}
         drawer={dialog === 'Nexsyrus ID'}
+        bleed={dialog === 'Nexsyrus ID'}
         headerIcon={dialog === 'Nexsyrus ID' ? <IdCard size={21} color={c.primary} /> : undefined}
         headerAction={dialog === 'Nexsyrus ID' ? <ThemeSwitch /> : null}
         popover={dialog === 'Notifications'}

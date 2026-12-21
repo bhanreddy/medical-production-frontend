@@ -15,6 +15,7 @@ import {
   useHospitalQuery,
   type HospitalScopeValue,
 } from './shared';
+import { withWaitDisplay } from './queueRows';
 
 export function HospitalQueue() {
   return (
@@ -84,15 +85,12 @@ function QueueBody({ scope }: { scope: HospitalScopeValue }) {
     date,
   });
 
-  const rows = (q.data || []).map((r) => ({
-    ...r,
-    wait_display: `${Math.floor((r.waiting_duration_seconds || 0) / 60)}m`,
-  }));
+  const rows = withWaitDisplay(q.data || []);
   const doctors: Row[] = docsQ.data || [];
 
   return (
     <>
-      <Line>
+      <Line style={{ alignItems: 'flex-end' }}>
         <Field label="Queue date (YYYY-MM-DD)" value={date} onChange={setDate} style={{ minWidth: 160 }} />
         {scope.doctorId && (
           <Act
@@ -120,16 +118,17 @@ function QueueBody({ scope }: { scope: HospitalScopeValue }) {
           rows={rows}
           empty="No queue tokens for selected scope and date"
           columns={[
-            'token_number|Token',
-            'patient_name|Patient',
-            'patient_code|Patient ID',
-            'doctor_name|Doctor',
-            'priority',
-            'wait_display|Wait',
-            'status',
+            'token_number|Token|0.7',
+            'patient_name|Patient|0.95',
+            'patient_code|Patient ID|1.2',
+            'doctor_name|Doctor|0.95',
+            'priority||0.65',
+            'wait_display|Wait|0.6',
+            'status||0.85',
           ]}
+          actionsWeight={2.6}
           inline={(r) => (
-            <Line>
+            <Line style={{ gap: 6 }}>
               {doctor&&mine.data?.some(entry=>entry.id===r.id)&&['WAITING','CALLED','IN_CONSULTATION'].includes(r.status)&&
                 <Act compact kind="solid" busy={job.pending} label={r.status==='IN_CONSULTATION'?'Complete consultation':'Start consultation'}
                 onPress={()=>job.run(()=>hospitalWrite('/hospital/queue/'+r.id+(r.status==='IN_CONSULTATION'?'/complete':'/start'),'post'),'Consultation updated.')}/>}

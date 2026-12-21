@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
+import React, { useState, type ReactNode } from 'react';
+import { View } from 'react-native';
 import { Plus } from 'lucide-react-native';
-import { Act, Dialog, Field, Line, Page, Pager, Problem, Status, T, Tabs } from '../ui';
-import { notify, useJob, type Row } from '../data';
+import { Act, Col, Dialog, Field, Line, Page, Pager, Panel, Problem, Status, T, Tabs, TimeInput, useSpace } from '../ui';
+import { formatTime12, isDay, notify, useJob, type Row } from '../data';
 import { Records } from '../owner/Display';
 import {
   HospitalScope,
@@ -36,8 +37,6 @@ function AppointmentsBody({
   const [reschedTarget, setReschedTarget] = useState<Row | null>(null);
   const [cancelTarget, setCancelTarget] = useState<Row | null>(null);
   const [reason, setReason] = useState('');
-  const [newDate, setNewDate] = useState(() => todayIso());
-  const [newTime, setNewTime] = useState('10:00');
   const job = useJob();
 
   const q = useHospitalPaginated('/hospital/appointments', { ...scope.params, page, limit: 25 });
@@ -54,17 +53,18 @@ function AppointmentsBody({
           rows={rows}
           empty="No appointments in selected range"
           columns={[
-            'appointment_date|Date',
-            'slot_start_time|Start',
-            'slot_end_time|End',
-            'patient_name|Patient',
-            'patient_code|Patient ID',
-            'doctor_name|Doctor',
-            'appointment_type|Type',
-            'status',
+            'appointment_date|Date|0.95',
+            'slot_start_time|Start|0.75',
+            'slot_end_time|End|0.75',
+            'patient_name|Patient|0.85',
+            'patient_code|Patient ID|1.2',
+            'doctor_name|Doctor|0.9',
+            'appointment_type|Type|1',
+            'status||0.85',
           ]}
+          actionsWeight={2.8}
           inline={(r) => (
-            <Line>
+            <Line style={{ gap: 6 }}>
               {r.status === 'BOOKED' && (
                 <Act
                   compact
@@ -97,12 +97,7 @@ function AppointmentsBody({
                     compact
                     label="Reschedule"
                     kind="outline"
-                    onPress={() => {
-                      setNewDate(String(r.appointment_date).slice(0, 10));
-                      setNewTime(r.slot_start_time);
-                      setReason('');
-                      setReschedTarget(r);
-                    }}
+                    onPress={() => setReschedTarget(r)}
                   />
                   <Act
                     compact
@@ -133,33 +128,11 @@ function AppointmentsBody({
       {bookOpen && <BookAppointmentModal scope={scope} onClose={() => setBookOpen(false)} />}
 
       {reschedTarget && (
-        <Dialog open title="Reschedule appointment" close={() => setReschedTarget(null)}>
-          <Problem error={job.error} />
-          <Field label="New date (YYYY-MM-DD)" value={newDate} onChange={setNewDate} />
-          <Field label="New start time (HH:MM)" value={newTime} onChange={setNewTime} />
-          <Field label="Reason for rescheduling *" value={reason} onChange={setReason} />
-          <Line>
-            <Act label="Close" kind="outline" onPress={() => setReschedTarget(null)} />
-            <Act
-              label="Save reschedule"
-              kind="solid"
-              busy={job.pending}
-              onPress={() =>
-                job.run(
-                  async () => {
-                    await hospitalWrite(`/hospital/appointments/${reschedTarget.id}/reschedule`, 'post', {
-                      appointment_date: newDate,
-                      slot_start_time: newTime,
-                      reason,
-                    });
-                    setReschedTarget(null);
-                  },
-                  'Appointment rescheduled.',
-                )
-              }
-            />
-          </Line>
-        </Dialog>
+        <RescheduleAppointmentModal
+          scope={scope}
+          target={reschedTarget}
+          onClose={() => setReschedTarget(null)}
+        />
       )}
 
       {cancelTarget && (
@@ -189,9 +162,271 @@ function AppointmentsBody({
   );
 }
 
-function BookAppointmentModal({ scope, onClose }: { scope: HospitalScopeValue; onClose: () => void }) {
+function useDoctorSlots(scope: HospitalScopeValue, doctorId: string, date: string) {
+  const validDate = isDay(date);
+  const query = useHospitalQuery(
+    `/hospital/doctors/${doctorId}/slots`,
+    { hospital_id: scope.hospitalId, branch_id: scope.branchId, date },
+    Boolean(scope.hospitalId && doctorId && validDate),
+  );
+  const allSlots: Row[] = query.data?.slots || [];
+  const openSlots = allSlots.filter((s: Row) => s.available);
+  const reasonCode: string | undefined = query.data?.reason;
+  const blocked = reasonCode === 'DOCTOR_ON_APPROVED_LEAVE' || reasonCode === 'DOCTOR_INACTIVE';
+  return { validDate, query, allSlots, openSlots, reasonCode, blocked };
+}
+
+function validateSlotInput(opts: {
+  doctorId: string;
+  date: string;
+  slotTime: string;
+  override: boolean;
+  overrideReason: string;
+  slots: ReturnType<typeof useDoctorSlots>;
+}): string {
+  if (!opts.doctorId) throw Error('Select a doctor.');
+  if (!isDay(opts.date)) throw Error('Enter a valid date (YYYY-MM-DD).');
+  if (opts.slots.query.isPending) throw Error('Checking doctor schedule. Please wait a moment.');
+  if (opts.slots.reasonCode === 'DOCTOR_ON_APPROVED_LEAVE') {
+    throw Error('Doctor is on approved leave on this date. Choose another doctor or date.');
+  }
+  if (opts.slots.reasonCode === 'DOCTOR_INACTIVE') {
+    throw Error('Doctor is inactive and cannot accept appointments.');
+  }
+  const time = opts.slotTime.trim();
+  if (opts.override) {
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) {
+      throw Error('Enter slot start time in 24-hour HH:MM format (e.g. 09:30).');
+    }
+    if (!opts.overrideReason.trim()) {
+      throw Error('Enter an override reason.');
+    }
+    return time;
+  }
+  if (!opts.slots.openSlots.length) {
+    throw Error('No scheduled slots are open on this date. Enable schedule override or configure a doctor schedule.');
+  }
+  if (!opts.slots.openSlots.some((s) => s.start_time === time)) {
+    throw Error('Select one of the available slots or enable schedule override.');
+  }
+  return time;
+}
+
+function SlotSelection({
+  dateLabel,
+  date,
+  onDateChange,
+  doctorId,
+  slotTime,
+  onSlotTimeChange,
+  override,
+  onOverrideChange,
+  overrideReason,
+  onOverrideReasonChange,
+  slots,
+  aside,
+}: {
+  dateLabel: string;
+  date: string;
+  onDateChange: (v: string) => void;
+  doctorId: string;
+  slotTime: string;
+  onSlotTimeChange: (v: string) => void;
+  override: boolean;
+  onOverrideChange: (v: boolean) => void;
+  overrideReason: string;
+  onOverrideReasonChange: (v: string) => void;
+  slots: ReturnType<typeof useDoctorSlots>;
+  aside?: ReactNode;
+}) {
+  const { c } = useSpace();
+  const { validDate, query, openSlots, reasonCode, blocked } = slots;
+  const unavailableMessage =
+    reasonCode === 'DOCTOR_ON_APPROVED_LEAVE'
+      ? 'This doctor is on approved leave on the selected date. Choose another doctor or date.'
+      : reasonCode === 'DOCTOR_INACTIVE'
+        ? 'This doctor is currently inactive and cannot accept appointments.'
+        : reasonCode === 'NO_SCHEDULE_FOR_DAY'
+          ? 'No consultation schedule is configured for this doctor on this date. Ask an Owner to add weekly sessions under Hospitals → Doctors, or use schedule override below for an ad-hoc slot.'
+          : 'All scheduled slots for this date are already booked. Choose another date or use schedule override below.';
+
+  const dateInput = (
+    <Col style={{ gap: 5, flexGrow: 1, flexBasis: aside ? 220 : undefined }}>
+      <Field
+        label={dateLabel}
+        placeholder="YYYY-MM-DD"
+        value={date}
+        onChange={(v) => {
+          onDateChange(v);
+          if (!override) onSlotTimeChange('');
+        }}
+      />
+      {date.trim().length > 0 && !validDate && (
+        <T size={12} color={c.danger}>
+          Enter a valid calendar date as YYYY-MM-DD.
+        </T>
+      )}
+    </Col>
+  );
+
+  return (
+    <>
+      {aside ? (
+        <Line style={{ alignItems: 'flex-start' }}>
+          {dateInput}
+          <View style={{ flexGrow: 1, flexBasis: 220, minWidth: 0 }}>{aside}</View>
+        </Line>
+      ) : (
+        dateInput
+      )}
+      {Boolean(doctorId && validDate) && (
+        query.isPending ? (
+          <T muted size={13}>
+            Checking doctor schedule and available slots…
+          </T>
+        ) : query.error ? (
+          <Problem error={query.error} retry={query.refetch} />
+        ) : (
+          <>
+            {openSlots.length > 0 && !override ? (
+              <>
+                <T bold size={13}>
+                  Available slots ({openSlots.length})
+                </T>
+                <Tabs
+                  items={openSlots.map((s) => `${formatTime12(s.start_time)} – ${formatTime12(s.end_time)}`)}
+                  value={(() => {
+                    const match = openSlots.find((s) => s.start_time === slotTime);
+                    return match ? `${formatTime12(match.start_time)} – ${formatTime12(match.end_time)}` : '';
+                  })()}
+                  onChange={(label) => {
+                    const match = openSlots.find(
+                      (s) => `${formatTime12(s.start_time)} – ${formatTime12(s.end_time)}` === label,
+                    );
+                    if (match) onSlotTimeChange(match.start_time);
+                  }}
+                />
+              </>
+            ) : openSlots.length === 0 ? (
+              <Panel style={{ backgroundColor: c.warningLight, borderColor: c.warning }}>
+                <T size={13} color={c.warning}>
+                  {unavailableMessage}
+                </T>
+              </Panel>
+            ) : null}
+            {!blocked && (
+              <>
+                <Line>
+                  <Act
+                    label={override ? 'Schedule override enabled ✓' : 'Use schedule override'}
+                    kind={override ? 'solid' : 'outline'}
+                    onPress={() => onOverrideChange(!override)}
+                  />
+                </Line>
+                {override && (
+                  <>
+                    <TimeInput
+                      label="Slot start time *"
+                      value={slotTime}
+                      onChange={onSlotTimeChange}
+                    />
+                    <Field
+                      label="Override reason *"
+                      value={overrideReason}
+                      onChange={onOverrideReasonChange}
+                    />
+                  </>
+                )}
+              </>
+            )}
+          </>
+        )
+      )}
+    </>
+  );
+}
+
+function RescheduleAppointmentModal({
+  scope,
+  target,
+  onClose,
+}: {
+  scope: HospitalScopeValue;
+  target: Row;
+  onClose: () => void;
+}) {
   const job = useJob();
-  const [mode, setMode] = useState<'Existing patient' | 'New patient'>('Existing patient');
+  const [newDate, setNewDate] = useState(() => String(target.appointment_date).slice(0, 10));
+  const [newTime, setNewTime] = useState(() => String(target.slot_start_time || ''));
+  const [reason, setReason] = useState('');
+  const [override, setOverride] = useState(false);
+  const [overrideReason, setOverrideReason] = useState('');
+  const slots = useDoctorSlots(scope, target.doctor_id, newDate);
+
+  return (
+    <Dialog
+      open
+      title="Reschedule appointment"
+      maxWidth={680}
+      close={onClose}
+      footer={
+        <>
+          <Act
+            label="Save reschedule"
+            kind="solid"
+            busy={job.pending}
+            disabled={slots.blocked || slots.query.isPending}
+            onPress={() =>
+              job.run(async () => {
+                const validTime = validateSlotInput({
+                  doctorId: target.doctor_id,
+                  date: newDate,
+                  slotTime: newTime,
+                  override,
+                  overrideReason,
+                  slots,
+                });
+                if (reason.trim().length < 3) throw Error('Enter a rescheduling reason (at least 3 characters).');
+                await hospitalWrite(`/hospital/appointments/${target.id}/reschedule`, 'post', {
+                  appointment_date: newDate,
+                  slot_start_time: validTime,
+                  reason: reason.trim(),
+                  schedule_override: override,
+                  override_reason: override ? overrideReason.trim() : null,
+                });
+                onClose();
+              }, 'Appointment rescheduled.')
+            }
+          />
+          {!!job.error && (
+            <View style={{ width: '100%' }}>
+              <Problem error={job.error} />
+            </View>
+          )}
+        </>
+      }
+    >
+      <SlotSelection
+        dateLabel="New date (YYYY-MM-DD)"
+        date={newDate}
+        onDateChange={setNewDate}
+        doctorId={target.doctor_id}
+        slotTime={newTime}
+        onSlotTimeChange={setNewTime}
+        override={override}
+        onOverrideChange={setOverride}
+        overrideReason={overrideReason}
+        onOverrideReasonChange={setOverrideReason}
+        slots={slots}
+        aside={<Field label="Reason for rescheduling *" value={reason} onChange={setReason} />}
+      />
+    </Dialog>
+  );
+}
+
+export function BookAppointmentModal({ scope, onClose }: { scope: HospitalScopeValue; onClose: () => void }) {
+  const job = useJob();
+  const [mode, setMode] = useState<'New patient' | 'Existing patient'>('New patient');
   const [patQ, setPatQ] = useState('');
   const [patientId, setPatientId] = useState('');
   const [newName, setNewName] = useState('');
@@ -208,25 +443,76 @@ function BookAppointmentModal({ scope, onClose }: { scope: HospitalScopeValue; o
     { hospital_id: scope.hospitalId, q: patQ || undefined, limit: 8 },
     mode === 'Existing patient',
   );
-  const docsQ = useHospitalQuery<Row[]>('/hospital/doctors', {
-    hospital_id: scope.hospitalId,
-    branch_id: scope.branchId,
-    date,
-  });
-  const slotsQ = useHospitalQuery(
-    `/hospital/doctors/${doctorId}/slots`,
-    { hospital_id: scope.hospitalId, branch_id: scope.branchId, date },
-    Boolean(doctorId && date),
+  const docsQ = useHospitalQuery<Row[]>(
+    '/hospital/doctors',
+    {
+      hospital_id: scope.hospitalId,
+      branch_id: scope.branchId,
+      date,
+    },
+    Boolean(scope.hospitalId && isDay(date)),
   );
+  const slots = useDoctorSlots(scope, doctorId, date);
 
   const doctors: Row[] = docsQ.data || [];
   const patients: Row[] = patSearch.data?.data || [];
-  const openSlots: Row[] = (slotsQ.data?.slots || []).filter((s: Row) => s.available);
 
   return (
-    <Dialog open title="Book hospital appointment" close={onClose}>
-      <Problem error={job.error} />
-      <Tabs items={['Existing patient', 'New patient']} value={mode} onChange={(v) => setMode(v as any)} />
+    <Dialog
+      open
+      drawer
+      title="Book hospital appointment"
+      close={onClose}
+      footer={
+        <>
+          <Act
+            label="Book appointment"
+            kind="solid"
+            busy={job.pending}
+            disabled={slots.blocked || slots.query.isPending}
+            onPress={() =>
+              job.run(
+                async () => {
+                  if (mode === 'Existing patient' && !patientId) throw Error('Select a patient.');
+                  if (mode === 'New patient' && (!newName.trim() || !newMobile.trim())) {
+                    throw Error('Enter patient full name and mobile number.');
+                  }
+                  const validTime = validateSlotInput({
+                    doctorId,
+                    date,
+                    slotTime,
+                    override,
+                    overrideReason,
+                    slots,
+                  });
+                  await hospitalWrite('/hospital/appointments', 'post', {
+                    hospital_id: scope.hospitalId,
+                    branch_id: scope.branchId,
+                    ...(mode === 'Existing patient'
+                      ? { patient_id: patientId }
+                      : { new_patient: { full_name: newName.trim(), mobile_number: newMobile.trim() } }),
+                    doctor_id: doctorId,
+                    appointment_date: date,
+                    slot_start_time: validTime,
+                    notes: notes || null,
+                    schedule_override: override,
+                    override_reason: override ? overrideReason.trim() : null,
+                  });
+                  onClose();
+                },
+                'Appointment booked.',
+              )
+            }
+          />
+          {!!job.error && (
+            <View style={{ width: '100%' }}>
+              <Problem error={job.error} />
+            </View>
+          )}
+        </>
+      }
+    >
+      <Tabs items={['New patient', 'Existing patient']} value={mode} onChange={(v) => setMode(v as any)} />
       {mode === 'Existing patient' ? (
         <>
           <Field label="Search patient" value={patQ} onChange={setPatQ} />
@@ -248,11 +534,21 @@ function BookAppointmentModal({ scope, onClose }: { scope: HospitalScopeValue; o
         </>
       ) : (
         <Line>
-          <Field label="Patient full name *" value={newName} onChange={setNewName} style={{ flexGrow: 1 }} />
-          <Field label="Mobile number *" value={newMobile} onChange={setNewMobile} style={{ flexGrow: 1 }} />
+          <Field
+            label="Patient full name *"
+            value={newName}
+            onChange={setNewName}
+            style={{ flexGrow: 1, flexBasis: 220 }}
+          />
+          <Field
+            label="Mobile number *"
+            value={newMobile}
+            onChange={setNewMobile}
+            style={{ flexGrow: 1, flexBasis: 220 }}
+          />
         </Line>
       )}
-      {doctors.length > 0 && (
+      {doctors.length > 0 ? (
         <>
           <T bold size={13}>Select doctor</T>
           <Tabs
@@ -267,65 +563,23 @@ function BookAppointmentModal({ scope, onClose }: { scope: HospitalScopeValue; o
             }}
           />
         </>
-      )}
-      <Field label="Appointment date (YYYY-MM-DD)" value={date} onChange={setDate} />
-      {openSlots.length > 0 ? (
-        <>
-          <T bold size={13}>Available slots</T>
-          <Tabs
-            items={openSlots.slice(0, 12).map((s) => `${s.start_time}-${s.end_time}`)}
-            value={
-              (() => {
-                const match = openSlots.find((s) => s.start_time === slotTime);
-                return match ? `${slotTime}-${match.end_time}` : '';
-              })()
-            }
-            onChange={(label) => setSlotTime(label.split('-')[0])}
-          />
-        </>
-      ) : (
-        <Field label="Slot start time (HH:MM)" value={slotTime} onChange={setSlotTime} />
-      )}
-      <Field label="Administrative notes" value={notes} onChange={setNotes} />
-      <Line>
-        <Act
-          label={override ? 'Schedule override enabled ✓' : 'Use schedule override'}
-          kind={override ? 'solid' : 'outline'}
-          onPress={() => setOverride(!override)}
-        />
-      </Line>
-      {override && <Field label="Override reason *" value={overrideReason} onChange={setOverrideReason} />}
-      <Line>
-        <Act label="Cancel" kind="outline" onPress={onClose} />
-        <Act
-          label="Book appointment"
-          kind="solid"
-          busy={job.pending}
-          onPress={() =>
-            job.run(
-              async () => {
-                if (!doctorId) throw Error('Select a doctor.');
-                if (!slotTime) throw Error('Select or enter a slot time.');
-                await hospitalWrite('/hospital/appointments', 'post', {
-                  hospital_id: scope.hospitalId,
-                  branch_id: scope.branchId,
-                  ...(mode === 'Existing patient'
-                    ? { patient_id: patientId }
-                    : { new_patient: { full_name: newName, mobile_number: newMobile } }),
-                  doctor_id: doctorId,
-                  appointment_date: date,
-                  slot_start_time: slotTime,
-                  notes: notes || null,
-                  schedule_override: override,
-                  override_reason: override ? overrideReason : null,
-                });
-                onClose();
-              },
-              'Appointment booked.',
-            )
-          }
-        />
-      </Line>
+      ) : !docsQ.isPending && isDay(date) ? (
+        <T muted size={13}>No active doctors configured for this hospital.</T>
+      ) : null}
+      <SlotSelection
+        dateLabel="Appointment date (YYYY-MM-DD)"
+        date={date}
+        onDateChange={setDate}
+        doctorId={doctorId}
+        slotTime={slotTime}
+        onSlotTimeChange={setSlotTime}
+        override={override}
+        onOverrideChange={setOverride}
+        overrideReason={overrideReason}
+        onOverrideReasonChange={setOverrideReason}
+        slots={slots}
+        aside={<Field label="Administrative notes" value={notes} onChange={setNotes} />}
+      />
     </Dialog>
   );
 }

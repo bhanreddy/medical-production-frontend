@@ -6,7 +6,7 @@ import { apiClient as api } from '@/api/client';
 import { queryClient } from '@/api/queryClient';
 import { useUIStore } from '@/stores/uiStore';
 import { useAuthStore } from '@/stores/authStore';
-export { date, day, isDay } from './dates';
+export { date, day, formatTime12, isDay } from './dates';
 export { api };
 export type Row = Record<string, any>;
 export const keyOf = (row: Row) => String(row.id || row._local_id || '');

@@ -2,6 +2,42 @@ import { format, isValid, parseISO, endOfDay } from 'date-fns';
 
 // Keep calendar days local. The built-in Date constructor reads YYYY-MM-DD at UTC midnight.
 export const day = (d = new Date()) => format(d, 'yyyy-MM-dd');
+export type Meridiem = 'AM' | 'PM';
+
+export function formatTime12(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  const m = value.trim().match(/^([01]\d|2[0-3]):([0-5]\d)(?::[0-5]\d)?$/);
+  if (!m) return String(value);
+  const hour24 = Number(m[1]);
+  const minute = m[2];
+  const period: Meridiem = hour24 >= 12 ? 'PM' : 'AM';
+  const hour12 = hour24 % 12 === 0 ? 12 : hour24 % 12;
+  return `${String(hour12).padStart(2, '0')}:${minute} ${period}`;
+}
+
+export function splitTime12(hhmm24: string): { text: string; period: Meridiem } {
+  const m = hhmm24.trim().match(/^([01]\d|2[0-3]):([0-5]\d)$/);
+  if (!m) return { text: hhmm24, period: 'AM' };
+  const hour24 = Number(m[1]);
+  const minute = m[2];
+  const period: Meridiem = hour24 >= 12 ? 'PM' : 'AM';
+  const hour12 = hour24 % 12 === 0 ? 12 : hour24 % 12;
+  return { text: `${String(hour12).padStart(2, '0')}:${minute}`, period };
+}
+
+export function toTime24(input: string, period: Meridiem): string | null {
+  const m = input.trim().match(/^(\d{1,2}):([0-5]\d)$/);
+  if (!m) return null;
+  const h = Number(m[1]);
+  const mm = m[2];
+  if (h > 23) return null;
+  if (h === 0 || h >= 13) {
+    return `${String(h).padStart(2, '0')}:${mm}`;
+  }
+  const hour24 = period === 'AM' ? (h === 12 ? 0 : h) : h === 12 ? 12 : h + 12;
+  return `${String(hour24).padStart(2, '0')}:${mm}`;
+}
+
 export function isDay(value: unknown): value is string {
   return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && isValid(parseISO(value));
 }

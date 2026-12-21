@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { View } from 'react-native';
 import {useWork} from '../work/context';
 import { Download, Plus, Upload } from 'lucide-react-native';
 import { Act, Badge, Col, Dialog, Field, Line, Page, Pager, Panel, Problem, Status, T, Tabs, grow } from '../ui';
@@ -68,7 +69,7 @@ function PatientsContent({
 
   return (
     <>
-      <Line>
+      <Line style={{ alignItems: 'flex-end' }}>
         <Field
           label="Search patient (ID, name, mobile, visit #)"
           value={search}
@@ -82,16 +83,17 @@ function PatientsContent({
           rows={rows}
           empty="No hospital patients match this search"
           columns={[
-            'patient_code|Patient ID',
-            'full_name|Name',
-            ['Mobile', (r) => r.mobile_number || (r.mobile_unavailable ? 'Unavailable' : '—')],
-            'gender',
-            'blood_group',
-            'registration_date|Registered',
-            'status',
+            'patient_code|Patient ID|1.15',
+            'full_name|Name|1',
+            ['Mobile', (r) => r.mobile_number || (r.mobile_unavailable ? 'Unavailable' : '—'), 1],
+            'gender||0.75',
+            'blood_group||0.85',
+            'registration_date|Registered|0.95',
+            'status||0.85',
           ]}
+          actionsWeight={1.55}
           inline={(r) => (
-            <Line>
+            <Line style={{ gap: 6 }}>
               <Act compact label="Profile" kind="outline" onPress={() => setSelectedId(r.id)} />
               <Act
                 compact
@@ -190,10 +192,24 @@ function RegisterPatientModal({
     });
 
   return (
-    <Dialog open title="Register hospital patient" close={onClose}>
-      <Problem error={job.error} />
+    <Dialog
+      open
+      title="Register hospital patient"
+      maxWidth={700}
+      close={onClose}
+      footer={
+        <>
+          <Act label="Save patient" kind="solid" busy={job.pending} onPress={submit} />
+          {!!job.error && (
+            <View style={{ width: '100%' }}>
+              <Problem error={job.error} />
+            </View>
+          )}
+        </>
+      }
+    >
       <Field label="Full name *" value={fullName} onChange={setFullName} />
-      <Line>
+      <Line style={{ alignItems: 'flex-end' }}>
         <Field
           label={mobileUnavailable ? 'Mobile (unavailable)' : 'Mobile number *'}
           value={mobile}
@@ -226,10 +242,6 @@ function RegisterPatientModal({
       <Line>
         <Field label="Guardian name (if minor)" value={guardianName} onChange={setGuardianName} style={grow} />
         <Field label="Guardian relationship" value={guardianRel} onChange={setGuardianRel} style={grow} />
-      </Line>
-      <Line>
-        <Act label="Cancel" kind="outline" onPress={onClose} />
-        <Act label="Save patient" kind="solid" busy={job.pending} onPress={submit} />
       </Line>
     </Dialog>
   );

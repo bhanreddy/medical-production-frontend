@@ -11,7 +11,7 @@ import { desks, permits } from './policy';
 import { Reviews } from './Facilities';
 import { PatientDesk, Beds } from './PatientDesk';
 import { Jobs } from './Jobs';
-import type { Row } from '../data';
+import { formatTime12, type Row } from '../data';
 
 const descriptions: Record<string, string> = {
   clinical: 'Open an assigned chart, document a visit and place orders.',
@@ -123,7 +123,7 @@ function Team() {
                   'Shift',
                   (q.data?.shifts || []).map((s: Row) => ({
                     value: s.id,
-                    label: s.name + ' · ' + s.start_time,
+                    label: s.name + ' · ' + formatTime12(s.start_time) + ' – ' + formatTime12(s.end_time),
                   })),
                   true,
                 ),
