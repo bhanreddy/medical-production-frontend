@@ -1,9 +1,11 @@
 import {useWork} from '../work/context';
 import React, { useEffect, useState } from 'react';
 import { Platform, View } from 'react-native';
+import { fetch as nativeFetch } from 'expo/fetch';
 import { Building2 } from 'lucide-react-native';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, isDay, type Row } from '../data';
+import { getApiBaseURL } from '@/api/client';
 import { queryClient } from '@/api/queryClient';
 import { useAuthStore } from '@/stores/authStore';
 import { SecureStorage } from '@/lib/secureStorage';
@@ -235,4 +237,46 @@ export function HospitalScope({
 
 export async function getAuthTokenSafe(): Promise<string | null> {
   return SecureStorage.getAccessToken();
+}
+
+export function useQueueEvents(hospitalId: string, branchId: string, enabled = true) {
+  const qc = useQueryClient();
+  useEffect(() => {
+    if (!enabled || !hospitalId || !branchId) return;
+    const ctrl = new AbortController();
+    let active = true;
+    (async () => {
+      try {
+        const token = await getAuthTokenSafe();
+        if (!token || !active) return;
+        const fetcher = Platform.OS === 'web' ? fetch : nativeFetch;
+        const res = await fetcher(`${getApiBaseURL()}/hospital/queue/events`, {
+          headers: {
+            Authorization: `Bearer ${token}`,
+            Accept: 'text/event-stream',
+            'x-hospital-id': hospitalId,
+            'x-branch-id': branchId,
+          },
+          signal: ctrl.signal,
+        });
+        if (!res.ok || !res.body?.getReader) return;
+        const reader = res.body.getReader();
+        const dec = new TextDecoder();
+        while (active && !ctrl.signal.aborted) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          const chunk = dec.decode(value, { stream: true });
+          if (chunk.includes('QUEUE_') || chunk.includes('VISIT_')) {
+            void qc.invalidateQueries({ queryKey: ['hospital'] });
+          }
+        }
+      } catch {
+        // Polling fallback handles intermittent streams.
+      }
+    })();
+    return () => {
+      active = false;
+      ctrl.abort();
+    };
+  }, [hospitalId, branchId, enabled, qc]);
 }

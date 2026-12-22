@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { useLocalSearchParams } from 'expo-router';
 import { Page, Status, T, Line, Act, Field, Col } from '../ui';
 import { Edit } from '../owner/Forms';
 import { Records, Section, Facts, Jump } from '../owner/Display';
@@ -75,8 +76,12 @@ function signedEntry(d: Row, visit_id: string, replaces_id?: string) {
 const base = '/hospital/clinical';
 const orderPath = '/hospital/diagnostics/jobs';
 export function PatientDesk({ desk }: { desk: string }) {
+  const { visit: initialVisit } = useLocalSearchParams<{ visit?: string }>();
   const [query, set] = useState('');
-  const [selected, open] = useState('');
+  const [selected, open] = useState(() => (typeof initialVisit === 'string' ? initialVisit : ''));
+  useEffect(() => {
+    if (typeof initialVisit === 'string' && initialVisit) open(initialVisit);
+  }, [initialVisit]);
   const q = useResource(base + '/worklist', { q: useDelay(query) }, true, 30000);
   const visits: Row[] = q.data?.visits || [];
   const v = visits.find((r) => r.id === selected);

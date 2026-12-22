@@ -412,3 +412,22 @@ test('dashboard queue helpers retain active queue statuses and format wait minut
     ],
   );
 });
+
+test('summarizeDoctorQueue computes real queue counts and identifies next waiting patient', () => {
+  const { summarizeDoctorQueue } = load('hospital/queueRows');
+  const rows = [
+    { id: '1', token_number: 'DO-001', status: 'COMPLETED', waiting_duration_seconds: 60 },
+    { id: '2', token_number: 'DO-002', status: 'IN_CONSULTATION', waiting_duration_seconds: 120 },
+    { id: '3', token_number: 'DO-003', status: 'CALLED', waiting_duration_seconds: 180 },
+    { id: '4', token_number: 'DO-004', status: 'WAITING', waiting_duration_seconds: 240 },
+    { id: '5', token_number: 'DO-005', status: 'SKIPPED', waiting_duration_seconds: 300 },
+  ];
+  const summary = summarizeDoctorQueue(rows);
+  assert.equal(summary.waiting, 2);
+  assert.equal(summary.called, 1);
+  assert.equal(summary.inConsultation, 1);
+  assert.equal(summary.completed, 1);
+  assert.equal(summary.skipped, 1);
+  assert.equal(summary.nextWaiting.token_number, 'DO-004');
+  assert.equal(summary.active.length, 4);
+});

@@ -11,6 +11,7 @@ import { desks, permits } from './policy';
 import { Reviews } from './Facilities';
 import { PatientDesk, Beds } from './PatientDesk';
 import { Jobs } from './Jobs';
+import { DoctorDashboard } from './DoctorDashboard';
 import { formatTime12, type Row } from '../data';
 
 const descriptions: Record<string, string> = {
@@ -33,6 +34,9 @@ const descriptions: Record<string, string> = {
 export function WorkHome() {
   const { active: w } = useWork();
   if (!w) return null;
+  if (w.business_type === 'HOSPITAL' && w.permissions.includes('hospital.doctor.operate')) {
+    return <DoctorDashboard />;
+  }
   const shortcuts =
     w.business_type === 'HOSPITAL'
       ? hospitalReceptionNav.flatMap((g) => g[1].map(([name, url]) => [name, url]))

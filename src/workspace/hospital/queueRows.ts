@@ -14,3 +14,40 @@ export function withWaitDisplay(rows: Row[]): Row[] {
 export function activeQueueRows(rows: Row[]): Row[] {
   return withWaitDisplay(rows.filter((r) => ACTIVE_QUEUE_STATUSES.has(String(r.status || '').toUpperCase())));
 }
+
+/** Summarize a doctor's queue counts and active rows for the Doctor dashboard. */
+export function summarizeDoctorQueue(rows: Row[]) {
+  let waiting = 0;
+  let called = 0;
+  let inConsultation = 0;
+  let completed = 0;
+  let skipped = 0;
+  let nextWaiting: Row | undefined;
+
+  for (const r of rows) {
+    const status = String(r.status || '').toUpperCase();
+    if (status === 'WAITING') {
+      waiting += 1;
+      if (!nextWaiting) nextWaiting = r;
+    } else if (status === 'CALLED') {
+      waiting += 1;
+      called += 1;
+    } else if (status === 'IN_CONSULTATION') {
+      inConsultation += 1;
+    } else if (status === 'COMPLETED') {
+      completed += 1;
+    } else if (status === 'SKIPPED') {
+      skipped += 1;
+    }
+  }
+
+  return {
+    active: activeQueueRows(rows),
+    waiting,
+    called,
+    inConsultation,
+    completed,
+    skipped,
+    nextWaiting,
+  };
+}
