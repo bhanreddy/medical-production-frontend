@@ -319,6 +319,42 @@ test('multi-employee shift checklist requires at least one ticked employee and p
   );
 });
 
+test('shift assignments send one request per employee using the existing API contract', async () => {
+  const { saveShiftAssignments } = load('owner/shiftAssignments');
+  const requests = [];
+  const shift = { shift_id: 'day', effective_from: '2026-12-21', branch_id: 'main' };
+  const result = await saveShiftAssignments(
+    { ...shift, employee_ids: ['a', 'b', 'a'] },
+    async (request) => requests.push(request),
+    assert.fail,
+  );
+  assert.deepEqual(result, { assigned_count: 2 });
+  assert.deepEqual(requests, [{ ...shift, employee_id: 'a' }, { ...shift, employee_id: 'b' }]);
+});
+
+test('failed batch stops and a manual retry omits previously confirmed shift assignments', async () => {
+  const { saveShiftAssignments } = load('owner/shiftAssignments');
+  let draft = { shift_id: 'day', employee_ids: ['a', 'b', 'c'] };
+  const sent = [];
+  await assert.rejects(
+    saveShiftAssignments(draft, async ({ employee_id }) => {
+      sent.push(employee_id);
+      if (employee_id === 'b') throw Error('offline');
+    }, (patch) => { draft = { ...draft, ...patch }; }),
+    /1 of 3 assignments confirmed/,
+  );
+  assert.deepEqual(sent, ['a', 'b']);
+  assert.deepEqual(draft.employee_ids, ['b', 'c']);
+  await saveShiftAssignments(draft, async ({ employee_id }) => sent.push(employee_id), assert.fail);
+  assert.deepEqual(sent, ['a', 'b', 'b', 'c']);
+});
+
+test('doctor dashboard excludes unassigned worklist results even for multi-role users', () => {
+  const { assignedVisits } = load('hospital/queueRows');
+  const visits = [true, 1, false, 0, 'false', undefined].map((assigned) => ({ assigned }));
+  assert.deepEqual(assignedVisits(visits), visits.slice(0, 2));
+});
+
 test('12-hour AM/PM time helpers classify and convert 24-hour times accurately', () => {
   assert.equal(formatTime12('00:00'), '12:00 AM');
   assert.equal(formatTime12('06:00'), '06:00 AM');

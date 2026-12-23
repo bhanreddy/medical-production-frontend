@@ -55,6 +55,15 @@ const fixtures = {
   '/owner/hospitals/hospital': { ...business, doctors: [], receptionists: [employee] },
   '/owner/hospitals/metrics': { configured_resources: { receptionists_count: 1 } },
   '/owner/employees': [employee],
+  '/owner/shifts': [{ id: 'morning', name: 'Morning', start_time: '09:00', end_time: '12:00' }],
+  '/hospital/appointments': [
+    { id: 'appt', doctor_id: 'doc', status: 'BOOKED', appointment_date: '2027-07-14', slot_start_time: '08:45' },
+  ],
+  '/hospital/patients/search': [{ id: 'patient', full_name: 'QA Patient', patient_code: 'P1' }],
+  '/hospital/doctors': [{ doctor_id: 'doc', name: 'QA Doctor' }],
+  '/hospital/doctors/doc/slots': {
+    slots: [{ start_time: '09:00', end_time: '09:15', available: true }],
+  },
   '/owner/employees/staff': employee,
   '/owner/attendance/live': { counts: { present: 1 }, present: [employee] },
   '/owner/roles': {
@@ -99,6 +108,7 @@ async function checkOwner({ page, visit, login, btn, count, last }) {
   assert.deepEqual(last('/owner/roles').permissions, ['medical.pos.operate']);
   await btn('Hospital').click();
   await btn('Create role').click();
+  assert.equal(await page.getByRole('checkbox', { name: 'Select all', exact: true }).count(), 0);
   await page.getByLabel('Role name *', { exact: true }).fill('Triage support');
   await page.getByRole('checkbox', { name: 'Hospital queue' }).click();
   await btn('Save').click();
@@ -109,6 +119,15 @@ async function checkOwner({ page, visit, login, btn, count, last }) {
   await btn('Owner').click();
   await page.getByText(/Owners manage the organization/).waitFor();
   assert.equal(await btn('Create role').count(), 0);
+  await visit('/owner/shifts');
+  await btn('Assign shift').click();
+  await page.getByRole('checkbox', { name: /QA Reception/ }).click();
+  await btn('Save').click();
+  await page.getByRole('checkbox', { name: /QA Reception/ }).waitFor({ state: 'hidden' });
+  const assignment = last('/owner/shifts/assignments');
+  assert.equal(assignment.employee_id, 'staff');
+  assert.equal(assignment.employee_ids, undefined);
+  assert.equal(assignment.shift_id, 'morning');
   await visit('/owner/hospitals');
   await btn('Approvals').click();
   await page.getByText('No pending refunds', { exact: true }).waitFor();
@@ -255,9 +274,16 @@ async function checkOwner({ page, visit, login, btn, count, last }) {
     if (page.viewportSize().width < 760) await btn('More').click();
     await btn('Choose workplace').click();
   };
+  const streams = [];
+  page.on('request', (req) => {
+    if (req.url().includes('/hospital/queue/events')) streams.push(req.url());
+  });
   await switchMenu();
   await btn('River Hospital · Main wing').click();
   await page.waitForURL('**/work');
+  await page.getByText('Doctor dashboard', { exact: true }).first().waitFor();
+  await page.getByText('Example Patient', { exact: true }).first().waitFor();
+  assert.deepEqual(streams, []);
   await page.getByText('Consultations', { exact: true }).first().waitFor();
   await switchMenu();
   await btn('Owner workspace').click();
@@ -288,6 +314,26 @@ async function checkOwner({ page, visit, login, btn, count, last }) {
   });
   await visit('/owner/payroll', '/403');
   await visit('/inventory', '/403');
+  await visit('/hospital/appointments');
+  await btn('Book appointment').click();
+  await btn('Existing patient').click();
+  await btn('QA Patient (P1)').click();
+  await btn('QA Doctor').click();
+  await btn('09:00 AM – 09:15 AM').click();
+  assert.equal(await btn('Book appointment').isEnabled(), true);
+  await page.getByLabel('Search patient', { exact: true }).fill('another');
+  assert.equal(await btn('Book appointment').isDisabled(), true);
+  await btn('Cancel').click();
+  await btn('Reschedule').click();
+  await btn('09:00 AM – 09:15 AM').click();
+  assert.equal(await btn('Use schedule override').count(), 0);
+  await page.getByLabel('Reason for rescheduling *', { exact: true }).fill('Patient request');
+  // Simulate another receptionist taking the last slot while this form is open.
+  fixtures['/hospital/doctors/doc/slots'].slots[0].available = false;
+  await btn('Save reschedule').click();
+  await page.getByText(/This slot is no longer available/).waitFor();
+  assert.equal(count('/hospital/appointments/appt/reschedule'), 0);
+  await btn('Cancel').click();
   for (const p of routes.filter((route) => route.startsWith('/employee'))) await visit(p);
   await visit('/employee');
   await btn('Check in').click();

@@ -2,6 +2,11 @@ import type { Row } from '../data';
 
 const ACTIVE_QUEUE_STATUSES = new Set(['WAITING', 'CALLED', 'IN_CONSULTATION', 'SKIPPED']);
 
+// Exact searches and staff with multiple roles can also see unassigned worklist entries.
+export function assignedVisits(rows: Row[]) {
+  return rows.filter((row) => row.assigned === true || row.assigned === 1);
+}
+
 /** Format wait time in whole minutes for live queue rows. */
 export function withWaitDisplay(rows: Row[]): Row[] {
   return rows.map((r) => ({

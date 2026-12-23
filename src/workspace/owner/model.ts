@@ -89,6 +89,7 @@ export type Spec = {
   required?: boolean;
   options?: Option[];
   collapsible?: boolean;
+  allowSelectAll?: boolean;
   fields?: Spec[];
   when?: (draft: Row) => boolean;
   min?: number;

@@ -7,7 +7,7 @@ import { Jump, Records, Section, Split } from '../owner/Display';
 import { human } from '../owner/model';
 import { useWork } from './context';
 import { desks, permits } from './policy';
-import { summarizeDoctorQueue } from '../hospital/queueRows';
+import { assignedVisits, summarizeDoctorQueue } from '../hospital/queueRows';
 import { hospitalWrite, todayIso, useHospitalQuery, useQueueEvents } from '../hospital/shared';
 
 export function DoctorDashboard() {
@@ -18,12 +18,12 @@ export function DoctorDashboard() {
   const delayedSearch = useDelay(search);
 
   const validDate = isDay(date);
-  const canQueue = !!w?.permissions.includes('hospital.queue');
-  const canWorklist = !!w?.permissions.includes('clinical.chart') && !!w?.modules.includes('outpatient');
+  const canQueue = permits(w, '/hospital/queue');
+  const canWorklist = permits(w, '/work/clinical');
   const canPersonal = permits(w, '/employee');
   const canAvailability = permits(w, '/hospital/doctors');
 
-  useQueueEvents(w?.business_id || '', w?.branch_id || '', Boolean(w?.business_id));
+  useQueueEvents(w?.business_id || '', w?.branch_id || '', canQueue);
 
   const queueQ = useHospitalQuery<Row[]>(
     '/hospital/doctor-contract/queue',
@@ -38,7 +38,7 @@ export function DoctorDashboard() {
 
   const worklistQ = useHospitalQuery<{ visits?: Row[] }>(
     '/hospital/clinical/worklist',
-    { q: delayedSearch || undefined },
+    { branch_id: w?.branch_id, q: delayedSearch || undefined },
     Boolean(w && canWorklist),
     20_000,
   );
@@ -46,12 +46,10 @@ export function DoctorDashboard() {
   if (!w) return null;
 
   const stats = summarizeDoctorQueue(queueQ.data || []);
-  const visits: Row[] = worklistQ.data?.visits || [];
-  const nextDoctorId = stats.nextWaiting?.doctor_id || queueQ.data?.[0]?.doctor_id;
+  const visits = assignedVisits(worklistQ.data?.visits || []);
+  const nextDoctorId = stats.nextWaiting?.doctor_id;
 
-  const extraDesks = Object.entries(desks).filter(
-    ([id]) => id !== 'clinical' && permits(w, '/work/' + id),
-  );
+  const extraDesks = Object.entries(desks).filter(([id]) => id !== 'clinical' && permits(w, '/work/' + id));
 
   return (
     <Page title="Doctor dashboard" subtitle={`${w.name} · ${w.branch}`}>
@@ -89,18 +87,26 @@ export function DoctorDashboard() {
         )}
       </Line>
 
-      {date.trim().length > 0 && !validDate && (
-        <Problem error="Enter a valid date in YYYY-MM-DD format." />
-      )}
+      {date.trim().length > 0 && !validDate && <Problem error="Enter a valid date in YYYY-MM-DD format." />}
 
       <Stats
         items={[
-          ['Waiting', queueQ.isPending ? '—' : stats.waiting, stats.called ? `${stats.called} called` : undefined],
+          [
+            'Waiting',
+            queueQ.isPending ? '—' : stats.waiting,
+            stats.called ? `${stats.called} called` : undefined,
+          ],
           ['In consultation', queueQ.isPending ? '—' : stats.inConsultation],
           ['Completed', queueQ.isPending ? '—' : stats.completed],
           [
             canWorklist ? 'Assigned visits' : 'Skipped',
-            canWorklist ? (worklistQ.isPending ? '—' : visits.length) : queueQ.isPending ? '—' : stats.skipped,
+            canWorklist
+              ? worklistQ.isPending
+                ? '—'
+                : visits.length
+              : queueQ.isPending
+                ? '—'
+                : stats.skipped,
           ],
         ]}
       />
@@ -108,10 +114,7 @@ export function DoctorDashboard() {
       <Problem error={job.error} />
 
       <Split>
-        <Section
-          title="Patient queue"
-          action={<T size={12} muted>{`${stats.active.length} active`}</T>}
-        >
+        <Section title="Patient queue" action={<T size={12} muted>{`${stats.active.length} active`}</T>}>
           <Status query={queueQ}>
             <Records
               rows={stats.active}
@@ -186,43 +189,35 @@ export function DoctorDashboard() {
           )}
         </Section>
 
-        <Section title={canWorklist ? 'Assigned visits' : 'Consultations'}>
-          {canWorklist ? (
-            <>
-              <Field
-                label="Search patient or visit"
-                value={search}
-                onChange={setSearch}
+        {canWorklist && (
+          <Section title="Assigned visits">
+            <Field label="Search patient or visit" value={search} onChange={setSearch} />
+            <Status query={worklistQ}>
+              <Records
+                rows={visits}
+                empty="No assigned visits"
+                columns={[
+                  'patient_code|Patient ID|1.15',
+                  'full_name|Patient|1.1',
+                  'visit_number|Visit #|0.95',
+                  'visit_status|Status|0.9',
+                ]}
+                actionsWeight={1.05}
+                inline={(r) => (
+                  <Act
+                    compact
+                    label="Open"
+                    kind="outline"
+                    onPress={() => go('/work/clinical?visit=' + encodeURIComponent(String(r.id)))}
+                  />
+                )}
               />
-              <Status query={worklistQ}>
-                <Records
-                  rows={visits.slice(0, 12)}
-                  empty="No assigned visits"
-                  columns={[
-                    'patient_code|Patient ID|1.15',
-                    'full_name|Patient|1.1',
-                    'visit_number|Visit #|0.95',
-                    'visit_status|Status|0.9',
-                  ]}
-                  actionsWeight={1.05}
-                  inline={(r) => (
-                    <Act
-                      compact
-                      label="Open"
-                      kind="outline"
-                      onPress={() => go('/work/clinical?visit=' + encodeURIComponent(String(r.id)))}
-                    />
-                  )}
-                />
-              </Status>
-              <View style={{ marginTop: 'auto' }}>
-                <Jump path="/work/clinical" label="Consultations" />
-              </View>
-            </>
-          ) : (
-            <Jump path="/work/clinical" label="Consultations" />
-          )}
-        </Section>
+            </Status>
+            <View style={{ marginTop: 'auto' }}>
+              <Jump path="/work/clinical" label="Consultations" />
+            </View>
+          </Section>
+        )}
       </Split>
 
       {(extraDesks.length > 0 || canPersonal || canAvailability) && (

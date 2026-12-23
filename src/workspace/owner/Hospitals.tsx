@@ -185,7 +185,7 @@ function Doctors({ hospital, path }: { hospital: Row; path: string }) {
             'Session',
             [
               branch,
-              multi('days_of_week', 'Weekdays', days, [], { required: true }),
+              multi('days_of_week', 'Weekdays', days, [], { required: true, allowSelectAll: true }),
               field('start_time', 'Starts', 'time', true),
               field('end_time', 'Ends', 'time', true),
               { ...fee, required: false },

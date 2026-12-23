@@ -1,7 +1,22 @@
 import React, { useState, type ReactNode } from 'react';
 import { View } from 'react-native';
 import { Plus } from 'lucide-react-native';
-import { Act, Col, Dialog, Field, Line, Page, Pager, Panel, Problem, Status, T, Tabs, TimeInput, useSpace } from '../ui';
+import {
+  Act,
+  Col,
+  Dialog,
+  Field,
+  Line,
+  Page,
+  Pager,
+  Panel,
+  Problem,
+  Status,
+  T,
+  Tabs,
+  TimeInput,
+  useSpace,
+} from '../ui';
 import { formatTime12, isDay, notify, useJob, type Row } from '../data';
 import { Records } from '../owner/Display';
 import {
@@ -71,7 +86,12 @@ function AppointmentsBody({
                   label="Confirm"
                   kind="outline"
                   busy={job.pending}
-                  onPress={() => job.run(() => hospitalWrite(`/hospital/appointments/${r.id}/confirm`, 'post'), 'Appointment confirmed.')}
+                  onPress={() =>
+                    job.run(
+                      () => hospitalWrite(`/hospital/appointments/${r.id}/confirm`, 'post'),
+                      'Appointment confirmed.',
+                    )
+                  }
                 />
               )}
               {['BOOKED', 'CONFIRMED'].includes(r.status) && (
@@ -82,29 +102,28 @@ function AppointmentsBody({
                     kind="solid"
                     busy={job.pending}
                     onPress={() =>
-                      job.run(
-                        async () => {
-                          const res = await hospitalWrite(`/hospital/appointments/${r.id}/arrive`, 'post', { add_to_queue: true });
-                          if (res?.queue_entry?.token_number) {
-                            notify(`Checked in with token ${res.queue_entry.token_number}.`);
-                          }
-                        },
-                        'Patient arrived and added to queue.',
-                      )
+                      job.run(async () => {
+                        const res = await hospitalWrite(`/hospital/appointments/${r.id}/arrive`, 'post', {
+                          add_to_queue: true,
+                        });
+                        if (res?.queue_entry?.token_number) {
+                          notify(`Checked in with token ${res.queue_entry.token_number}.`);
+                        }
+                      }, 'Patient arrived and added to queue.')
                     }
                   />
-                  <Act
-                    compact
-                    label="Reschedule"
-                    kind="outline"
-                    onPress={() => setReschedTarget(r)}
-                  />
+                  <Act compact label="Reschedule" kind="outline" onPress={() => setReschedTarget(r)} />
                   <Act
                     compact
                     label="No-show"
                     kind="quiet"
                     busy={job.pending}
-                    onPress={() => job.run(() => hospitalWrite(`/hospital/appointments/${r.id}/no-show`, 'post'), 'Marked no-show.')}
+                    onPress={() =>
+                      job.run(
+                        () => hospitalWrite(`/hospital/appointments/${r.id}/no-show`, 'post'),
+                        'Marked no-show.',
+                      )
+                    }
                   />
                   <Act
                     compact
@@ -120,9 +139,7 @@ function AppointmentsBody({
             </Line>
           )}
         />
-        {pagination && (
-          <Pager page={pagination.page} pages={pagination.totalPages} setPage={setPage} />
-        )}
+        {pagination && <Pager page={pagination.page} pages={pagination.totalPages} setPage={setPage} />}
       </Status>
 
       {bookOpen && <BookAppointmentModal scope={scope} onClose={() => setBookOpen(false)} />}
@@ -146,13 +163,10 @@ function AppointmentsBody({
               kind="solid"
               busy={job.pending}
               onPress={() =>
-                job.run(
-                  async () => {
-                    await hospitalWrite(`/hospital/appointments/${cancelTarget.id}/cancel`, 'post', { reason });
-                    setCancelTarget(null);
-                  },
-                  'Appointment cancelled.',
-                )
+                job.run(async () => {
+                  await hospitalWrite(`/hospital/appointments/${cancelTarget.id}/cancel`, 'post', { reason });
+                  setCancelTarget(null);
+                }, 'Appointment cancelled.')
               }
             />
           </Line>
@@ -180,13 +194,14 @@ function validateSlotInput(opts: {
   doctorId: string;
   date: string;
   slotTime: string;
-  override: boolean;
-  overrideReason: string;
+  override?: boolean;
+  overrideReason?: string;
   slots: ReturnType<typeof useDoctorSlots>;
 }): string {
   if (!opts.doctorId) throw Error('Select a doctor.');
   if (!isDay(opts.date)) throw Error('Enter a valid date (YYYY-MM-DD).');
   if (opts.slots.query.isPending) throw Error('Checking doctor schedule. Please wait a moment.');
+  if (opts.slots.query.isError) throw Error('Reload the doctor schedule before booking.');
   if (opts.slots.reasonCode === 'DOCTOR_ON_APPROVED_LEAVE') {
     throw Error('Doctor is on approved leave on this date. Choose another doctor or date.');
   }
@@ -198,16 +213,16 @@ function validateSlotInput(opts: {
     if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) {
       throw Error('Enter slot start time in 24-hour HH:MM format (e.g. 09:30).');
     }
-    if (!opts.overrideReason.trim()) {
+    if (!opts.overrideReason?.trim()) {
       throw Error('Enter an override reason.');
     }
     return time;
   }
   if (!opts.slots.openSlots.length) {
-    throw Error('No scheduled slots are open on this date. Enable schedule override or configure a doctor schedule.');
+    throw Error('No scheduled slots are open. Choose another date.');
   }
   if (!opts.slots.openSlots.some((s) => s.start_time === time)) {
-    throw Error('Select one of the available slots or enable schedule override.');
+    throw Error('Select one of the available slots.');
   }
   return time;
 }
@@ -232,10 +247,10 @@ function SlotSelection({
   doctorId: string;
   slotTime: string;
   onSlotTimeChange: (v: string) => void;
-  override: boolean;
-  onOverrideChange: (v: boolean) => void;
-  overrideReason: string;
-  onOverrideReasonChange: (v: string) => void;
+  override?: boolean;
+  onOverrideChange?: (v: boolean) => void;
+  overrideReason?: string;
+  onOverrideReasonChange?: (v: string) => void;
   slots: ReturnType<typeof useDoctorSlots>;
   aside?: ReactNode;
 }) {
@@ -247,8 +262,8 @@ function SlotSelection({
       : reasonCode === 'DOCTOR_INACTIVE'
         ? 'This doctor is currently inactive and cannot accept appointments.'
         : reasonCode === 'NO_SCHEDULE_FOR_DAY'
-          ? 'No consultation schedule is configured for this doctor on this date. Ask an Owner to add weekly sessions under Hospitals → Doctors, or use schedule override below for an ad-hoc slot.'
-          : 'All scheduled slots for this date are already booked. Choose another date or use schedule override below.';
+          ? 'No consultation schedule is configured for this date. Ask an owner to add weekly sessions under Hospitals → Doctors.'
+          : 'All scheduled slots for this date are booked. Choose another date.';
 
   const dateInput = (
     <Col style={{ gap: 5, flexGrow: 1, flexBasis: aside ? 220 : undefined }}>
@@ -258,7 +273,9 @@ function SlotSelection({
         value={date}
         onChange={(v) => {
           onDateChange(v);
-          if (!override) onSlotTimeChange('');
+          onSlotTimeChange('');
+          onOverrideChange?.(false);
+          onOverrideReasonChange?.('');
         }}
       />
       {date.trim().length > 0 && !validDate && (
@@ -279,8 +296,8 @@ function SlotSelection({
       ) : (
         dateInput
       )}
-      {Boolean(doctorId && validDate) && (
-        query.isPending ? (
+      {Boolean(doctorId && validDate) &&
+        (query.isPending ? (
           <T muted size={13}>
             Checking doctor schedule and available slots…
           </T>
@@ -314,25 +331,25 @@ function SlotSelection({
                 </T>
               </Panel>
             ) : null}
-            {!blocked && (
+            {!blocked && onOverrideChange && onOverrideReasonChange && (
               <>
                 <Line>
                   <Act
                     label={override ? 'Schedule override enabled ✓' : 'Use schedule override'}
                     kind={override ? 'solid' : 'outline'}
-                    onPress={() => onOverrideChange(!override)}
+                    onPress={() => {
+                      onSlotTimeChange('');
+                      onOverrideReasonChange('');
+                      onOverrideChange(!override);
+                    }}
                   />
                 </Line>
                 {override && (
                   <>
-                    <TimeInput
-                      label="Slot start time *"
-                      value={slotTime}
-                      onChange={onSlotTimeChange}
-                    />
+                    <TimeInput label="Slot start time *" value={slotTime} onChange={onSlotTimeChange} />
                     <Field
                       label="Override reason *"
-                      value={overrideReason}
+                      value={overrideReason || ''}
                       onChange={onOverrideReasonChange}
                     />
                   </>
@@ -340,8 +357,7 @@ function SlotSelection({
               </>
             )}
           </>
-        )
-      )}
+        ))}
     </>
   );
 }
@@ -359,8 +375,6 @@ function RescheduleAppointmentModal({
   const [newDate, setNewDate] = useState(() => String(target.appointment_date).slice(0, 10));
   const [newTime, setNewTime] = useState(() => String(target.slot_start_time || ''));
   const [reason, setReason] = useState('');
-  const [override, setOverride] = useState(false);
-  const [overrideReason, setOverrideReason] = useState('');
   const slots = useDoctorSlots(scope, target.doctor_id, newDate);
 
   return (
@@ -368,31 +382,34 @@ function RescheduleAppointmentModal({
       open
       title="Reschedule appointment"
       maxWidth={680}
-      close={onClose}
+      close={() => {
+        if (!job.pending) onClose();
+      }}
       footer={
         <>
           <Act
             label="Save reschedule"
             kind="solid"
             busy={job.pending}
-            disabled={slots.blocked || slots.query.isPending}
+            disabled={slots.blocked || slots.query.isPending || slots.query.isError}
             onPress={() =>
               job.run(async () => {
                 const validTime = validateSlotInput({
                   doctorId: target.doctor_id,
                   date: newDate,
                   slotTime: newTime,
-                  override,
-                  overrideReason,
                   slots,
                 });
-                if (reason.trim().length < 3) throw Error('Enter a rescheduling reason (at least 3 characters).');
+                if (reason.trim().length < 3)
+                  throw Error('Enter a rescheduling reason (at least 3 characters).');
+                // Rescheduling lacks the booking API's capacity check and override audit.
+                const fresh = await slots.query.refetch({ throwOnError: true });
+                if (!fresh.data?.slots?.some((s: Row) => s.start_time === validTime && s.available))
+                  throw Error('This slot is no longer available. Select another time.');
                 await hospitalWrite(`/hospital/appointments/${target.id}/reschedule`, 'post', {
                   appointment_date: newDate,
                   slot_start_time: validTime,
                   reason: reason.trim(),
-                  schedule_override: override,
-                  override_reason: override ? overrideReason.trim() : null,
                 });
                 onClose();
               }, 'Appointment rescheduled.')
@@ -413,10 +430,6 @@ function RescheduleAppointmentModal({
         doctorId={target.doctor_id}
         slotTime={newTime}
         onSlotTimeChange={setNewTime}
-        override={override}
-        onOverrideChange={setOverride}
-        overrideReason={overrideReason}
-        onOverrideReasonChange={setOverrideReason}
         slots={slots}
         aside={<Field label="Reason for rescheduling *" value={reason} onChange={setReason} />}
       />
@@ -455,53 +468,66 @@ export function BookAppointmentModal({ scope, onClose }: { scope: HospitalScopeV
   const slots = useDoctorSlots(scope, doctorId, date);
 
   const doctors: Row[] = docsQ.data || [];
-  const patients: Row[] = patSearch.data?.data || [];
+  const patients: Row[] = (patSearch.data?.data || []).slice(0, 5);
+  const patient = patients.find((p) => p.id === patientId);
+  const doctor = doctors.find((d) => d.doctor_id === doctorId);
+  const doctorLabel = (d: Row) =>
+    doctors.some((other) => other !== d && other.name === d.name)
+      ? `${d.name} · ${d.specialization || ''} · ${d.registration_number || d.doctor_id}`
+      : d.name;
 
   return (
     <Dialog
       open
       drawer
       title="Book hospital appointment"
-      close={onClose}
+      close={() => {
+        if (!job.pending) onClose();
+      }}
       footer={
         <>
           <Act
             label="Book appointment"
             kind="solid"
             busy={job.pending}
-            disabled={slots.blocked || slots.query.isPending}
+            disabled={
+              slots.blocked ||
+              slots.query.isPending ||
+              slots.query.isError ||
+              !doctor ||
+              docsQ.isError ||
+              (mode === 'Existing patient' && (!patient || patSearch.isError))
+            }
             onPress={() =>
-              job.run(
-                async () => {
-                  if (mode === 'Existing patient' && !patientId) throw Error('Select a patient.');
-                  if (mode === 'New patient' && (!newName.trim() || !newMobile.trim())) {
-                    throw Error('Enter patient full name and mobile number.');
-                  }
-                  const validTime = validateSlotInput({
-                    doctorId,
-                    date,
-                    slotTime,
-                    override,
-                    overrideReason,
-                    slots,
-                  });
-                  await hospitalWrite('/hospital/appointments', 'post', {
-                    hospital_id: scope.hospitalId,
-                    branch_id: scope.branchId,
-                    ...(mode === 'Existing patient'
-                      ? { patient_id: patientId }
-                      : { new_patient: { full_name: newName.trim(), mobile_number: newMobile.trim() } }),
-                    doctor_id: doctorId,
-                    appointment_date: date,
-                    slot_start_time: validTime,
-                    notes: notes || null,
-                    schedule_override: override,
-                    override_reason: override ? overrideReason.trim() : null,
-                  });
-                  onClose();
-                },
-                'Appointment booked.',
-              )
+              job.run(async () => {
+                if (mode === 'Existing patient' && !patient) throw Error('Select a patient.');
+                if (!doctor) throw Error('Select a doctor.');
+                if (mode === 'New patient' && (!newName.trim() || !newMobile.trim())) {
+                  throw Error('Enter patient full name and mobile number.');
+                }
+                const validTime = validateSlotInput({
+                  doctorId,
+                  date,
+                  slotTime,
+                  override,
+                  overrideReason,
+                  slots,
+                });
+                await hospitalWrite('/hospital/appointments', 'post', {
+                  hospital_id: scope.hospitalId,
+                  branch_id: scope.branchId,
+                  ...(mode === 'Existing patient'
+                    ? { patient_id: patient!.id }
+                    : { new_patient: { full_name: newName.trim(), mobile_number: newMobile.trim() } }),
+                  doctor_id: doctorId,
+                  appointment_date: date,
+                  slot_start_time: validTime,
+                  notes: notes || null,
+                  schedule_override: override,
+                  override_reason: override ? overrideReason.trim() : null,
+                });
+                onClose();
+              }, 'Appointment booked.')
             }
           />
           {!!job.error && (
@@ -512,19 +538,29 @@ export function BookAppointmentModal({ scope, onClose }: { scope: HospitalScopeV
         </>
       }
     >
-      <Tabs items={['New patient', 'Existing patient']} value={mode} onChange={(v) => setMode(v as any)} />
+      <Tabs
+        items={['New patient', 'Existing patient']}
+        value={mode}
+        onChange={(v) => {
+          if (v !== mode) setPatientId('');
+          setMode(v as typeof mode);
+        }}
+      />
       {mode === 'Existing patient' ? (
         <>
-          <Field label="Search patient" value={patQ} onChange={setPatQ} />
+          <Field
+            label="Search patient"
+            value={patQ}
+            onChange={(value) => {
+              setPatientId('');
+              setPatQ(value);
+            }}
+          />
+          <Problem error={patSearch.error} retry={patSearch.refetch} />
           {patients.length > 0 && (
             <Tabs
-              items={patients.slice(0, 5).map((p) => `${p.full_name} (${p.patient_code})`)}
-              value={
-                (() => {
-                  const m = patients.find((p) => p.id === patientId);
-                  return m ? `${m.full_name} (${m.patient_code})` : '';
-                })()
-              }
+              items={patients.map((p) => `${p.full_name} (${p.patient_code})`)}
+              value={patient ? `${patient.full_name} (${patient.patient_code})` : ''}
               onChange={(label) => {
                 const m = patients.find((p) => `${p.full_name} (${p.patient_code})` === label);
                 if (m) setPatientId(m.id);
@@ -548,23 +584,31 @@ export function BookAppointmentModal({ scope, onClose }: { scope: HospitalScopeV
           />
         </Line>
       )}
-      {doctors.length > 0 ? (
+      {docsQ.error ? (
+        <Problem error={docsQ.error} retry={docsQ.refetch} />
+      ) : doctors.length > 0 ? (
         <>
-          <T bold size={13}>Select doctor</T>
+          <T bold size={13}>
+            Select doctor
+          </T>
           <Tabs
-            items={doctors.map((d) => d.name)}
-            value={doctors.find((d) => d.doctor_id === doctorId)?.name || ''}
+            items={doctors.map(doctorLabel)}
+            value={doctor ? doctorLabel(doctor) : ''}
             onChange={(name) => {
-              const d = doctors.find((item) => item.name === name);
+              const d = doctors.find((item) => doctorLabel(item) === name);
               if (d) {
                 setDoctorId(d.doctor_id);
                 setSlotTime('');
+                setOverride(false);
+                setOverrideReason('');
               }
             }}
           />
         </>
       ) : !docsQ.isPending && isDay(date) ? (
-        <T muted size={13}>No active doctors configured for this hospital.</T>
+        <T muted size={13}>
+          No active doctors configured for this hospital.
+        </T>
       ) : null}
       <SlotSelection
         dateLabel="Appointment date (YYYY-MM-DD)"

@@ -196,7 +196,10 @@ async function run() {
                 : p === '/owner/roles/catalogue'
                   ? {
                       data: {
-                        permissions: { HOSPITAL: ['hospital.queue'], MEDICAL: ['medical.pos.operate'] },
+                        permissions: {
+                          HOSPITAL: ['hospital.queue', 'hospital.billing', 'hospital.records', 'hospital.assign'],
+                          MEDICAL: ['medical.pos.operate'],
+                        },
                         custom: [],
                         credentials: [],
                         modules: [],

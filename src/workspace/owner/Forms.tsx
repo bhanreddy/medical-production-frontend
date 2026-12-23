@@ -14,7 +14,6 @@ export function Picker({
   value,
   selected,
   onChange,
-  onSelectAll,
   empty,
   staff,
   params,
@@ -24,7 +23,6 @@ export function Picker({
   value?: string;
   selected?: string[];
   onChange: (s: string) => void;
-  onSelectAll?: (next: string[]) => void;
   empty?: string;
   staff?: boolean;
   params?: Row;
@@ -59,8 +57,6 @@ export function Picker({
     filter('');
   }
   const space = theme.spacing;
-  const allValues = (options || []).map((o) => o.value);
-  const allSelected = Boolean(selected && allValues.length >= 4 && allValues.every((val) => selected.includes(val)));
   const Icon = open ? ChevronUp : ChevronDown;
   return (
     <Col style={{ gap: space.xs }}>
@@ -114,13 +110,6 @@ export function Picker({
           {empty && <Act label={empty} kind="quiet" onPress={() => choose({ value: '', label: empty })} />}
           <Status query={staff ? employees : { error: null, isPending: false, refetch: () => {} }}>
             {!results.length && <Empty text="No matches" />}
-            {selected && onSelectAll && allValues.length >= 4 && !q && (
-              <Tick
-                label="Select all"
-                checked={allSelected}
-                change={() => onSelectAll(allSelected ? [] : allValues)}
-              />
-            )}
             {(staff ? results : results.slice((page - 1) * 15, page * 15)).map((o) =>
               selected ? (
                 <Tick
@@ -321,7 +310,6 @@ function Inputs({ fields, draft, set }: { fields: Spec[]; draft: Row; set: (r: R
                   onChange={(key) =>
                     change(v?.includes(key) ? v.filter((x: string) => x !== key) : [...(v || []), key])
                   }
-                  onSelectAll={change}
                 />
               ) : f.kind === 'multi' ? (
                 (() => {
@@ -339,7 +327,7 @@ function Inputs({ fields, draft, set }: { fields: Spec[]; draft: Row; set: (r: R
                           </T>
                         )}
                       </Line>
-                      {allValues.length >= 4 && (
+                      {f.allowSelectAll && allValues.length > 1 && (
                         <Tick
                           label="Select all"
                           checked={allSelected}
@@ -465,6 +453,7 @@ type EditProps = {
   danger?: boolean;
   drawer?: boolean;
   body?: (v: Row) => Row;
+  saveWith?: (data: Row, send: (body: Row) => Promise<Row>, revise: (patch: Row) => void) => Promise<Row>;
   done?: (v: Row) => void;
   message?: (v: Row) => string;
 };
@@ -496,6 +485,7 @@ function Editor({
   initial = {},
   note,
   body,
+  saveWith,
   done,
   message,
   danger,
@@ -518,10 +508,14 @@ function Editor({
   function save() {
     void job.run(async () => {
       const data = payload(specs, draft, source);
-      const result = await write(path, method, {
-        ...(body ? body(data) : data),
+      const request = body ? body(data) : data;
+      const send = (values: Row) => write(path, method, {
+        ...values,
         ...(key ? { idempotency_key: key } : {}),
       });
+      const result = saveWith
+        ? await saveWith(request, send, (patch) => change((current) => ({ ...current, ...patch })))
+        : await send(request);
       notify(message ? message(result) : 'Changes saved.');
       done?.(result);
       close();

@@ -5,6 +5,7 @@ import { day, formatTime12, type Row } from '../data';
 import { Stats } from '../Metrics';
 import { useListPage, useResource } from './api';
 import { Edit } from './Forms';
+import { saveShiftAssignments } from './shiftAssignments';
 import {
   EmployeeFilter,
   Facts,
@@ -29,7 +30,7 @@ import {
   toggle,
 } from './model';
 
-const weekly = multi('weekly_offs', 'Weekly days off', days, ['SUNDAY']);
+const weekly = multi('weekly_offs', 'Weekly days off', days, ['SUNDAY'], { allowSelectAll: true });
 const shiftFields = [
   name,
   field('code', 'Shift code', 'text', true),
@@ -40,7 +41,7 @@ const shiftFields = [
   numbers('break_duration_minutes', 'Break (minutes)', 0, 240),
   numbers('grace_period_minutes', 'Arrival grace (minutes)', 0, 120),
   numbers('early_leave_grace_minutes', 'Departure grace (minutes)', 0, 120),
-  multi('working_days', 'Working days', days, days.slice(0, 6)),
+  multi('working_days', 'Working days', days, days.slice(0, 6), { allowSelectAll: true }),
   weekly,
 ];
 function shiftBody(d: Row) {
@@ -83,12 +84,13 @@ function ShiftList({ businesses, location }: ScopeData) {
         drawer
         compact={compact}
         path="/owner/shifts/assignments"
+        saveWith={saveShiftAssignments}
         kind="solid"
         initial={{ effective_from: day() }}
         note={r.name + ' · ' + formatTime12(r.start_time) + ' – ' + formatTime12(r.end_time)}
         fields={[
           field('employee_ids', 'Employees', 'employees', true, {
-            params: { status: 'ACTIVE' },
+            params: { status: 'ACTIVE', business_id: r.business_id, branch_id: r.branch_id },
           }),
           field('effective_from', 'Effective from', 'date', true),
           field('effective_to', 'Effective through', 'date'),
