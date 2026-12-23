@@ -3,7 +3,7 @@ import { Pressable, View } from 'react-native';
 import { Check, ChevronDown, ChevronUp, Plus, Trash2, type LucideIcon } from 'lucide-react-native';
 import { randomUUID } from 'expo-crypto';
 import { useNetInfo } from '@react-native-community/netinfo';
-import { Act, Col, Dialog, Empty, Field, Line, Pager, Problem, Status, T, grow, useSpace } from '../ui';
+import { Act, Col, Dialog, Empty, Field, Line, Pager, Problem, Status, T, TimeInput, grow, useSpace } from '../ui';
 import { useDelay, useJob, notify, type Row } from '../data';
 import { useListPage, write, type Method } from './api';
 import { draftFor, payload, type Spec, type Option } from './model';
@@ -137,6 +137,104 @@ export function Picker({
   );
 }
 
+function EmployeeChecklist({
+  label,
+  selected,
+  params,
+  onChange,
+}: {
+  label: string;
+  selected: string[];
+  params?: Row;
+  onChange: (next: string[]) => void;
+}) {
+  const { c, theme } = useSpace();
+  const [search, setSearch] = useState('');
+  const [page, setPage] = useState(1);
+  const q = useDelay(search.trim());
+  const employees = useListPage('/owner/employees', { ...params, q: q || undefined }, page, true);
+  const rows = employees.data?.data ?? [];
+  const pages = employees.data?.pagination?.totalPages || 1;
+  const shownIds = rows.map((r) => String(r.id));
+  const allShownChecked = shownIds.length > 0 && shownIds.every((id) => selected.includes(id));
+
+  function toggleOne(id: string) {
+    onChange(selected.includes(id) ? selected.filter((x) => x !== id) : [...selected, id]);
+  }
+  function toggleShown() {
+    if (allShownChecked) {
+      onChange(selected.filter((id) => !shownIds.includes(id)));
+    } else {
+      onChange(Array.from(new Set([...selected, ...shownIds])));
+    }
+  }
+
+  return (
+    <Col style={{ gap: theme.spacing.xs }}>
+      <Line style={{ justifyContent: 'space-between' }}>
+        <T bold size={12}>
+          {label}
+        </T>
+        <T muted size={12}>
+          {selected.length} selected
+        </T>
+      </Line>
+      <Col
+        style={{
+          gap: theme.spacing.xs,
+          padding: theme.spacing.sm,
+          backgroundColor: c.background,
+          borderWidth: 1,
+          borderColor: c.border,
+          borderRadius: theme.radius.input,
+        }}
+      >
+        <Field
+          label=""
+          placeholder="Search employees by name or code"
+          value={search}
+          onChange={(v) => {
+            setSearch(v);
+            setPage(1);
+          }}
+        />
+        {(shownIds.length > 0 || selected.length > 0) && (
+          <Line style={{ justifyContent: 'space-between' }}>
+            {shownIds.length > 0 && (
+              <Act
+                compact
+                kind="quiet"
+                label={allShownChecked ? 'Unselect shown' : 'Select all shown'}
+                onPress={toggleShown}
+              />
+            )}
+            {selected.length > 0 && (
+              <Act compact kind="quiet" label="Clear all" onPress={() => onChange([])} />
+            )}
+          </Line>
+        )}
+        <Status query={employees}>
+          {!rows.length && <Empty text="No matching employees" />}
+          {rows.map((r) => {
+            const id = String(r.id);
+            const title = r.employee_code ? `${r.full_name} · ${r.employee_code}` : String(r.full_name);
+            const sub = [r.primary_role, r.branch_name || r.business_name].filter(Boolean).join(' · ');
+            return (
+              <Tick
+                key={id}
+                label={sub ? `${title} (${sub})` : title}
+                checked={selected.includes(id)}
+                change={() => toggleOne(id)}
+              />
+            );
+          })}
+          {pages > 1 && <Pager page={page} pages={pages} setPage={setPage} />}
+        </Status>
+      </Col>
+    </Col>
+  );
+}
+
 function Tick({ label, checked, change }: { label: string; checked: boolean; change: () => void }) {
   const { c, theme } = useSpace();
   return (
@@ -192,7 +290,7 @@ function Inputs({ fields, draft, set }: { fields: Spec[]; draft: Row; set: (r: R
             set(updated);
           }
           const full =
-            small || (!f.collapsible && ['group', 'lines', 'multi', 'notes', 'employee'].includes(f.kind));
+            small || (!f.collapsible && ['group', 'lines', 'multi', 'notes', 'employee', 'employees'].includes(f.kind));
           const hints: Record<string, string> = {
             date: 'YYYY-MM-DD',
             time: 'HH:mm',
@@ -214,24 +312,48 @@ function Inputs({ fields, draft, set }: { fields: Spec[]; draft: Row; set: (r: R
                   }
                 />
               ) : f.kind === 'multi' ? (
-                <Col style={{ gap: theme.spacing.xs }}>
-                  <T bold>{label}</T>
-                  <Line style={{ gap: theme.spacing.xs }}>
-                    {f.options?.map((o) => (
-                      <View key={o.value} style={{ flexBasis: small ? '100%' : '48%' }}>
+                (() => {
+                  const selectedList: string[] = Array.isArray(v) ? v : [];
+                  const allValues = (f.options || []).map((o) => o.value);
+                  const allSelected =
+                    allValues.length > 0 && allValues.every((val) => selectedList.includes(val));
+                  return (
+                    <Col style={{ gap: theme.spacing.xs }}>
+                      <Line style={{ justifyContent: 'space-between' }}>
+                        <T bold>{label}</T>
+                        {allValues.length > 1 && (
+                          <T muted size={12}>
+                            {selectedList.length}/{allValues.length} selected
+                          </T>
+                        )}
+                      </Line>
+                      {f.allowSelectAll && allValues.length > 1 && (
                         <Tick
-                          label={o.label}
-                          checked={v.includes(o.value)}
-                          change={() =>
-                            change(
-                              v.includes(o.value) ? v.filter((x: string) => x !== o.value) : [...v, o.value],
-                            )
-                          }
+                          label="Select all"
+                          checked={allSelected}
+                          change={() => change(allSelected ? [] : allValues)}
                         />
-                      </View>
-                    ))}
-                  </Line>
-                </Col>
+                      )}
+                      <Line style={{ gap: theme.spacing.xs }}>
+                        {f.options?.map((o) => (
+                          <View key={o.value} style={{ flexBasis: small ? '100%' : '48%' }}>
+                            <Tick
+                              label={o.label}
+                              checked={selectedList.includes(o.value)}
+                              change={() =>
+                                change(
+                                  selectedList.includes(o.value)
+                                    ? selectedList.filter((x) => x !== o.value)
+                                    : [...selectedList, o.value],
+                                )
+                              }
+                            />
+                          </View>
+                        ))}
+                      </Line>
+                    </Col>
+                  );
+                })()
               ) : f.kind === 'group' || f.kind === 'lines' ? (
                 <Col style={{ borderTopWidth: 1, paddingTop: theme.spacing.md, borderColor: c.border }}>
                   <T bold>{label}</T>
@@ -269,6 +391,15 @@ function Inputs({ fields, draft, set }: { fields: Spec[]; draft: Row; set: (r: R
                     </>
                   )}
                 </Col>
+              ) : f.kind === 'employees' ? (
+                <EmployeeChecklist
+                  label={label}
+                  selected={Array.isArray(v) ? v : []}
+                  params={f.params}
+                  onChange={change}
+                />
+              ) : f.kind === 'time' ? (
+                <TimeInput label={label} value={String(v ?? '')} onChange={change} />
               ) : f.kind === 'select' || f.kind === 'employee' ? (
                 <Picker
                   label={label}
@@ -320,7 +451,9 @@ type EditProps = {
   note?: string;
   disabled?: boolean;
   danger?: boolean;
+  drawer?: boolean;
   body?: (v: Row) => Row;
+  saveWith?: (data: Row, send: (body: Row) => Promise<Row>, revise: (patch: Row) => void) => Promise<Row>;
   done?: (v: Row) => void;
   message?: (v: Row) => string;
 };
@@ -352,9 +485,11 @@ function Editor({
   initial = {},
   note,
   body,
+  saveWith,
   done,
   message,
   danger,
+  drawer = false,
   close,
 }: EditProps & { close: () => void }) {
   const [source] = useState(initial),
@@ -373,10 +508,14 @@ function Editor({
   function save() {
     void job.run(async () => {
       const data = payload(specs, draft, source);
-      const result = await write(path, method, {
-        ...(body ? body(data) : data),
+      const request = body ? body(data) : data;
+      const send = (values: Row) => write(path, method, {
+        ...values,
         ...(key ? { idempotency_key: key } : {}),
       });
+      const result = saveWith
+        ? await saveWith(request, send, (patch) => change((current) => ({ ...current, ...patch })))
+        : await send(request);
       notify(message ? message(result) : 'Changes saved.');
       done?.(result);
       close();
@@ -386,6 +525,7 @@ function Editor({
   return (
     <Dialog
       title={title || label}
+      drawer={drawer}
       close={cancel}
       footer={
         discard ? (

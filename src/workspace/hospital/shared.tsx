@@ -1,9 +1,11 @@
 import {useWork} from '../work/context';
 import React, { useEffect, useState } from 'react';
 import { Platform, View } from 'react-native';
+import { fetch as nativeFetch } from 'expo/fetch';
 import { Building2 } from 'lucide-react-native';
-import { useQuery } from '@tanstack/react-query';
-import { api, type Row } from '../data';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { api, isDay, type Row } from '../data';
+import { getApiBaseURL } from '@/api/client';
 import { queryClient } from '@/api/queryClient';
 import { useAuthStore } from '@/stores/authStore';
 import { SecureStorage } from '@/lib/secureStorage';
@@ -137,7 +139,7 @@ export function HospitalScope({
   const params: Row = {
     ...(effHospId ? { hospital_id: effHospId } : {}),
     ...(effBranchId ? { branch_id: effBranchId } : {}),
-    ...(dates ? { from_date: fromDate, to_date: toDate } : {}),
+    ...(dates && isDay(fromDate) && isDay(toDate) ? { from_date: fromDate, to_date: toDate } : {}),
     ...(doctorFilter && doctorId ? { doctor_id: doctorId } : {}),
   };
 
@@ -185,29 +187,34 @@ export function HospitalScope({
               )}
             </Line>
             {(dates || doctorFilter) && (
-              <Line>
+              <Line style={{ alignItems: 'flex-start' }}>
                 {dates && (
                   <>
-                    <Field label="From date" value={fromDate} onChange={setFromDate} style={{ minWidth: 140 }} />
-                    <Field label="To date" value={toDate} onChange={setToDate} style={{ minWidth: 140 }} />
+                    <Field label="From date" placeholder="YYYY-MM-DD" value={fromDate} onChange={setFromDate} style={{ minWidth: 155 }} />
+                    <Field label="To date" placeholder="YYYY-MM-DD" value={toDate} onChange={setToDate} style={{ minWidth: 155 }} />
                   </>
                 )}
                 {doctorFilter && (docsQuery.data || []).length > 0 && (
-                  <View style={{ minWidth: 220, flexGrow: 1 }}>
-                    <Tabs
-                      items={['All doctors', ...(docsQuery.data || []).map((d) => d.name)]}
-                      value={
-                        (docsQuery.data || []).find((d) => d.doctor_id === doctorId)?.name || 'All doctors'
-                      }
-                      onChange={(name) => {
-                        if (name === 'All doctors') setDoctorId('');
-                        else {
-                          const found = (docsQuery.data || []).find((d) => d.name === name);
-                          if (found) setDoctorId(found.doctor_id);
+                  <Col style={{ gap: 5, minWidth: 220, flexGrow: 1 }}>
+                    <T bold size={12}>
+                      Doctor
+                    </T>
+                    <View style={{ minHeight: 44, justifyContent: 'center' }}>
+                      <Tabs
+                        items={['All doctors', ...(docsQuery.data || []).map((d) => d.name)]}
+                        value={
+                          (docsQuery.data || []).find((d) => d.doctor_id === doctorId)?.name || 'All doctors'
                         }
-                      }}
-                    />
-                  </View>
+                        onChange={(name) => {
+                          if (name === 'All doctors') setDoctorId('');
+                          else {
+                            const found = (docsQuery.data || []).find((d) => d.name === name);
+                            if (found) setDoctorId(found.doctor_id);
+                          }
+                        }}
+                      />
+                    </View>
+                  </Col>
                 )}
               </Line>
             )}
@@ -230,4 +237,46 @@ export function HospitalScope({
 
 export async function getAuthTokenSafe(): Promise<string | null> {
   return SecureStorage.getAccessToken();
+}
+
+export function useQueueEvents(hospitalId: string, branchId: string, enabled = true) {
+  const qc = useQueryClient();
+  useEffect(() => {
+    if (!enabled || !hospitalId || !branchId) return;
+    const ctrl = new AbortController();
+    let active = true;
+    (async () => {
+      try {
+        const token = await getAuthTokenSafe();
+        if (!token || !active) return;
+        const fetcher = Platform.OS === 'web' ? fetch : nativeFetch;
+        const res = await fetcher(`${getApiBaseURL()}/hospital/queue/events`, {
+          headers: {
+            Authorization: `Bearer ${token}`,
+            Accept: 'text/event-stream',
+            'x-hospital-id': hospitalId,
+            'x-branch-id': branchId,
+          },
+          signal: ctrl.signal,
+        });
+        if (!res.ok || !res.body?.getReader) return;
+        const reader = res.body.getReader();
+        const dec = new TextDecoder();
+        while (active && !ctrl.signal.aborted) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          const chunk = dec.decode(value, { stream: true });
+          if (chunk.includes('QUEUE_') || chunk.includes('VISIT_')) {
+            void qc.invalidateQueries({ queryKey: ['hospital'] });
+          }
+        }
+      } catch {
+        // Polling fallback handles intermittent streams.
+      }
+    })();
+    return () => {
+      active = false;
+      ctrl.abort();
+    };
+  }, [hospitalId, branchId, enabled, qc]);
 }

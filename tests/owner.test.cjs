@@ -16,7 +16,9 @@ function load(filename, dependencies = {}) {
   new Function('exports', 'require', code)(exports, (name) => dependencies[name] || require(name));
   return exports;
 }
-const model = load('owner/model', { '../dates': load('dates') });
+const datesMod = load('dates');
+const model = load('owner/model', { '../dates': datesMod });
+const { formatTime12, splitTime12, toTime24 } = datesMod;
 const { staffLoginFields, staffLoginBody, additionalRoles, editAccessFields, editStaffBody } = load(
   'owner/staffLogin',
   { './model': model },
@@ -301,4 +303,167 @@ test('cashier financial details do not unlock a patient medication chart', () =>
   const place = { business_type: 'MEDICAL', permissions: ['medical.pos.operate','medical.collections'] };
   assert.equal(permits(place, '/patients/qa-customer'), true);
   assert.equal(permits(place, '/patients/qa-customer/medications'), false);
+});
+
+test('multi-employee shift checklist requires at least one ticked employee and preserves array values', () => {
+  const fields = [
+    field('employee_ids', 'Employees', 'employees', true),
+    field('effective_from', 'Effective from', 'date', true),
+  ];
+  const initial = draftFor(fields);
+  assert.deepEqual(initial, { employee_ids: [], effective_from: '' });
+  assert.throws(() => payload(fields, { employee_ids: [], effective_from: '2026-12-21' }), /Employees.*Required/);
+  assert.deepEqual(
+    payload(fields, { employee_ids: ['emp-1', 'emp-2'], effective_from: '2026-12-21' }),
+    { employee_ids: ['emp-1', 'emp-2'], effective_from: '2026-12-21' },
+  );
+});
+
+test('shift assignments send one request per employee using the existing API contract', async () => {
+  const { saveShiftAssignments } = load('owner/shiftAssignments');
+  const requests = [];
+  const shift = { shift_id: 'day', effective_from: '2026-12-21', branch_id: 'main' };
+  const result = await saveShiftAssignments(
+    { ...shift, employee_ids: ['a', 'b', 'a'] },
+    async (request) => requests.push(request),
+    assert.fail,
+  );
+  assert.deepEqual(result, { assigned_count: 2 });
+  assert.deepEqual(requests, [{ ...shift, employee_id: 'a' }, { ...shift, employee_id: 'b' }]);
+});
+
+test('failed batch stops and a manual retry omits previously confirmed shift assignments', async () => {
+  const { saveShiftAssignments } = load('owner/shiftAssignments');
+  let draft = { shift_id: 'day', employee_ids: ['a', 'b', 'c'] };
+  const sent = [];
+  await assert.rejects(
+    saveShiftAssignments(draft, async ({ employee_id }) => {
+      sent.push(employee_id);
+      if (employee_id === 'b') throw Error('offline');
+    }, (patch) => { draft = { ...draft, ...patch }; }),
+    /1 of 3 assignments confirmed/,
+  );
+  assert.deepEqual(sent, ['a', 'b']);
+  assert.deepEqual(draft.employee_ids, ['b', 'c']);
+  await saveShiftAssignments(draft, async ({ employee_id }) => sent.push(employee_id), assert.fail);
+  assert.deepEqual(sent, ['a', 'b', 'b', 'c']);
+});
+
+test('doctor dashboard excludes unassigned worklist results even for multi-role users', () => {
+  const { assignedVisits } = load('hospital/queueRows');
+  const visits = [true, 1, false, 0, 'false', undefined].map((assigned) => ({ assigned }));
+  assert.deepEqual(assignedVisits(visits), visits.slice(0, 2));
+});
+
+test('12-hour AM/PM time helpers classify and convert 24-hour times accurately', () => {
+  assert.equal(formatTime12('00:00'), '12:00 AM');
+  assert.equal(formatTime12('06:00'), '06:00 AM');
+  assert.equal(formatTime12('12:00'), '12:00 PM');
+  assert.equal(formatTime12('18:30'), '06:30 PM');
+  assert.equal(formatTime12('23:59:00'), '11:59 PM');
+
+  assert.deepEqual(splitTime12('00:15'), { text: '12:15', period: 'AM' });
+  assert.deepEqual(splitTime12('06:00'), { text: '06:00', period: 'AM' });
+  assert.deepEqual(splitTime12('12:00'), { text: '12:00', period: 'PM' });
+  assert.deepEqual(splitTime12('18:00'), { text: '06:00', period: 'PM' });
+
+  assert.equal(toTime24('06:00', 'AM'), '06:00');
+  assert.equal(toTime24('06:00', 'PM'), '18:00');
+  assert.equal(toTime24('12:00', 'AM'), '00:00');
+  assert.equal(toTime24('12:00', 'PM'), '12:00');
+  assert.equal(toTime24('6:05', 'PM'), '18:05');
+  assert.equal(toTime24('18:30', 'AM'), '18:30');
+  assert.equal(toTime24('00:15', 'PM'), '00:15');
+  assert.equal(toTime24('24:00', 'AM'), null);
+  assert.equal(toTime24('12:60', 'PM'), null);
+});
+
+test('multi-day doctor schedule requires at least one weekday and supports all 7 days', () => {
+  const { multi } = model;
+  const fields = [
+    repeated(
+      'schedules',
+      'Session',
+      [
+        multi('days_of_week', 'Weekdays', days, [], { required: true }),
+        field('start_time', 'Starts', 'time', true),
+        field('end_time', 'Ends', 'time', true),
+      ],
+      true,
+    ),
+  ];
+  assert.throws(
+    () => payload(fields, { schedules: [{ days_of_week: [], start_time: '09:00', end_time: '17:00' }] }),
+    /Weekdays.*Required/,
+  );
+  const valid = payload(fields, {
+    schedules: [{ days_of_week: [...days], start_time: '09:00', end_time: '17:00' }],
+  });
+  assert.deepEqual(valid.schedules[0].days_of_week, days);
+});
+
+test('table layout helpers parse column specs and clamp viewport width cleanly', () => {
+  const { tableMinWidth, tableWidth, parseColumnSpec } = load('tableLayout');
+  assert.deepEqual(parseColumnSpec('consultation_fee_paise||1'), {
+    key: 'consultation_fee_paise',
+    title: undefined,
+    weight: 1,
+  });
+  assert.deepEqual(parseColumnSpec('patient_code|Patient ID|1.2'), {
+    key: 'patient_code',
+    title: 'Patient ID',
+    weight: 1.2,
+  });
+  assert.deepEqual(parseColumnSpec('name'), {
+    key: 'name',
+    title: undefined,
+    weight: undefined,
+  });
+  const minW = tableMinWidth([0.7, 0.95, 1.2, 0.95, 0.65, 0.6, 0.85, 2.6]);
+  assert.equal(tableWidth(1280, minW), 1280);
+  assert.equal(tableWidth(760, minW), minW);
+  assert.equal(tableWidth(0, minW), minW);
+});
+
+test('dashboard queue helpers retain active queue statuses and format wait minutes', () => {
+  const { activeQueueRows, withWaitDisplay } = load('hospital/queueRows');
+  const raw = [
+    { id: '1', token_number: 'DO-001', status: 'WAITING', waiting_duration_seconds: 125 },
+    { id: '2', token_number: 'DO-002', status: 'SKIPPED', waiting_duration_seconds: 480 },
+    { id: '3', token_number: 'DO-003', status: 'CALLED', waiting_duration_seconds: 60 },
+    { id: '4', token_number: 'DO-004', status: 'IN_CONSULTATION', waiting_duration_seconds: 300 },
+    { id: '5', token_number: 'DO-005', status: 'COMPLETED', waiting_duration_seconds: 900 },
+    { id: '6', token_number: 'DO-006', status: 'CANCELLED', waiting_duration_seconds: 50 },
+    { id: '7', token_number: 'DO-007', status: 'TRANSFERRED', waiting_duration_seconds: 40 },
+  ];
+  assert.equal(withWaitDisplay(raw)[0].wait_display, '2m');
+  const active = activeQueueRows(raw);
+  assert.deepEqual(
+    active.map((r) => [r.token_number, r.wait_display]),
+    [
+      ['DO-001', '2m'],
+      ['DO-002', '8m'],
+      ['DO-003', '1m'],
+      ['DO-004', '5m'],
+    ],
+  );
+});
+
+test('summarizeDoctorQueue computes real queue counts and identifies next waiting patient', () => {
+  const { summarizeDoctorQueue } = load('hospital/queueRows');
+  const rows = [
+    { id: '1', token_number: 'DO-001', status: 'COMPLETED', waiting_duration_seconds: 60 },
+    { id: '2', token_number: 'DO-002', status: 'IN_CONSULTATION', waiting_duration_seconds: 120 },
+    { id: '3', token_number: 'DO-003', status: 'CALLED', waiting_duration_seconds: 180 },
+    { id: '4', token_number: 'DO-004', status: 'WAITING', waiting_duration_seconds: 240 },
+    { id: '5', token_number: 'DO-005', status: 'SKIPPED', waiting_duration_seconds: 300 },
+  ];
+  const summary = summarizeDoctorQueue(rows);
+  assert.equal(summary.waiting, 2);
+  assert.equal(summary.called, 1);
+  assert.equal(summary.inConsultation, 1);
+  assert.equal(summary.completed, 1);
+  assert.equal(summary.skipped, 1);
+  assert.equal(summary.nextWaiting.token_number, 'DO-004');
+  assert.equal(summary.active.length, 4);
 });

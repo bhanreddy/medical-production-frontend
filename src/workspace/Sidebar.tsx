@@ -47,9 +47,9 @@ export function NavigationItem({
         ...styles.row,
         ...(touch && styles.touch),
         ...(compact && styles.railItem),
-        backgroundColor: selected ? c.primaryLight : c.surface,
+        backgroundColor: c.surface,
       }}
-      activeStyle={{ backgroundColor: selected ? c.primaryLight : subtle }}
+      activeStyle={{ backgroundColor: subtle }}
     >
       {(over) => (
         <>

@@ -1,20 +1,17 @@
-import React, { useEffect, useState } from 'react';
-import { Platform } from 'react-native';
-import { fetch as nativeFetch } from 'expo/fetch';
+import React, { useState } from 'react';
 import {useWork} from '../work/context';
-import { useQueryClient } from '@tanstack/react-query';
-import { getApiBaseURL } from '@/api/client';
 import { Act, Badge, Dialog, Field, Line, Page, Problem, Status, T, Tabs } from '../ui';
 import { notify, useJob, type Row } from '../data';
 import { Records } from '../owner/Display';
 import {
   HospitalScope,
-  getAuthTokenSafe,
   hospitalWrite,
   todayIso,
   useHospitalQuery,
+  useQueueEvents,
   type HospitalScopeValue,
 } from './shared';
+import { withWaitDisplay } from './queueRows';
 
 export function HospitalQueue() {
   return (
@@ -29,7 +26,6 @@ export function HospitalQueue() {
 function QueueBody({ scope }: { scope: HospitalScopeValue }) {
   const doctor=useWork().active?.permissions.includes('hospital.doctor.operate');
   const mine=useHospitalQuery<Row[]>('/hospital/doctor-contract/queue',{...scope.params,queue_date:todayIso()},!!doctor,10000);
-  const qc = useQueryClient();
   const job = useJob();
   const [date, setDate] = useState(() => todayIso());
   const [transferTarget, setTransferTarget] = useState<Row | null>(null);
@@ -38,39 +34,7 @@ function QueueBody({ scope }: { scope: HospitalScopeValue }) {
   const [priorityVal, setPriorityVal] = useState('1');
   const [reason, setReason] = useState('');
 
-  useEffect(() => {
-    if (!scope.hospitalId) return;
-    const ctrl = new AbortController();
-    let active = true;
-    (async () => {
-      try {
-        const token = await getAuthTokenSafe();
-        if (!token || !active) return;
-        const fetcher = Platform.OS === 'web' ? fetch : nativeFetch;
-        const res = await fetcher(`${getApiBaseURL()}/hospital/queue/events`, {
-          headers: { Authorization: `Bearer ${token}`, Accept: 'text/event-stream', 'x-hospital-id': scope.hospitalId,'x-branch-id':scope.branchId },
-          signal: ctrl.signal,
-        });
-        if (!res.ok || !res.body?.getReader) return;
-        const reader = res.body.getReader();
-        const dec = new TextDecoder();
-        while (active && !ctrl.signal.aborted) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          const chunk = dec.decode(value, { stream: true });
-          if (chunk.includes('QUEUE_') || chunk.includes('VISIT_')) {
-            void qc.invalidateQueries({ queryKey: ['hospital'] });
-          }
-        }
-      } catch {
-        // Fallback polling below handles intermittent streams
-      }
-    })();
-    return () => {
-      active = false;
-      ctrl.abort();
-    };
-  }, [scope.hospitalId,scope.branchId,qc]);
+  useQueueEvents(scope.hospitalId, scope.branchId);
 
   const q = useHospitalQuery<Row[]>(
     '/hospital/queue',
@@ -84,15 +48,12 @@ function QueueBody({ scope }: { scope: HospitalScopeValue }) {
     date,
   });
 
-  const rows = (q.data || []).map((r) => ({
-    ...r,
-    wait_display: `${Math.floor((r.waiting_duration_seconds || 0) / 60)}m`,
-  }));
+  const rows = withWaitDisplay(q.data || []);
   const doctors: Row[] = docsQ.data || [];
 
   return (
     <>
-      <Line>
+      <Line style={{ alignItems: 'flex-end' }}>
         <Field label="Queue date (YYYY-MM-DD)" value={date} onChange={setDate} style={{ minWidth: 160 }} />
         {scope.doctorId && (
           <Act
@@ -120,16 +81,17 @@ function QueueBody({ scope }: { scope: HospitalScopeValue }) {
           rows={rows}
           empty="No queue tokens for selected scope and date"
           columns={[
-            'token_number|Token',
-            'patient_name|Patient',
-            'patient_code|Patient ID',
-            'doctor_name|Doctor',
-            'priority',
-            'wait_display|Wait',
-            'status',
+            'token_number|Token|0.7',
+            'patient_name|Patient|0.95',
+            'patient_code|Patient ID|1.2',
+            'doctor_name|Doctor|0.95',
+            'priority||0.65',
+            'wait_display|Wait|0.6',
+            'status||0.85',
           ]}
+          actionsWeight={2.6}
           inline={(r) => (
-            <Line>
+            <Line style={{ gap: 6 }}>
               {doctor&&mine.data?.some(entry=>entry.id===r.id)&&['WAITING','CALLED','IN_CONSULTATION'].includes(r.status)&&
                 <Act compact kind="solid" busy={job.pending} label={r.status==='IN_CONSULTATION'?'Complete consultation':'Start consultation'}
                 onPress={()=>job.run(()=>hospitalWrite('/hospital/queue/'+r.id+(r.status==='IN_CONSULTATION'?'/complete':'/start'),'post'),'Consultation updated.')}/>}

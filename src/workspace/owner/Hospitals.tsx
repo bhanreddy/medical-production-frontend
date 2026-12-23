@@ -7,7 +7,7 @@ import { Stats } from '../Metrics';
 import { useResource } from './api';
 import { Edit } from './Forms';
 import { Facts, Records, Section, Scope, active, options, type ScopeData } from './Display';
-import { amount, days, employee, field, numbers, repeated, select } from './model';
+import { amount, days, employee, field, multi, numbers, repeated, select } from './model';
 import { address, email, hours, name, phone, zone } from './Organization';
 import { Expense } from './Finance';
 import { AddEmployee, StaffDetail, useRoleOptions } from './People';
@@ -131,10 +131,82 @@ function Hospital({ scope, tab }: { scope: ScopeData; tab: string }) {
     </Status>
   );
 }
+function groupSchedules(schedules: Row[]): Row[] {
+  const groups = new Map<string, Row>();
+  for (const s of schedules) {
+    const key = [
+      s.branch_id ?? '',
+      s.start_time ?? '',
+      s.end_time ?? '',
+      s.consultation_fee_paise ?? '',
+      s.slot_duration_minutes ?? '',
+      s.max_patients ?? '',
+    ].join('|');
+    const existing = groups.get(key);
+    if (existing) {
+      if (!existing.days_of_week.includes(s.day_of_week)) {
+        existing.days_of_week.push(s.day_of_week);
+      }
+    } else {
+      groups.set(key, {
+        branch_id: s.branch_id ?? null,
+        days_of_week: [s.day_of_week],
+        start_time: s.start_time,
+        end_time: s.end_time,
+        consultation_fee_paise: s.consultation_fee_paise,
+        slot_duration_minutes: s.slot_duration_minutes,
+        max_patients: s.max_patients,
+      });
+    }
+  }
+  return Array.from(groups.values());
+}
+
 function Doctors({ hospital, path }: { hospital: Row; path: string }) {
   const ownerId = useAuthStore((s) => s.user?.id);
   const roles = useRoleOptions();
   const branch = select('branch_id', 'Branch', options(active(hospital.branches)));
+  function editSchedule(r: Row, compact = false) {
+    const schedules = r.schedules.filter((s: Row) => s.is_active);
+    const grouped = groupSchedules(schedules);
+    return (
+      <Edit
+        label="Edit schedule"
+        drawer
+        compact={compact}
+        kind={compact ? 'outline' : 'solid'}
+        path={path + '/doctors/' + r.id + '/schedule'}
+        method="put"
+        initial={grouped.length ? { schedules: grouped } : {}}
+        note={'Replace the weekly schedule for ' + r.name + '. Include every session to keep.'}
+        fields={[
+          repeated(
+            'schedules',
+            'Session',
+            [
+              branch,
+              multi('days_of_week', 'Weekdays', days, [], { required: true, allowSelectAll: true }),
+              field('start_time', 'Starts', 'time', true),
+              field('end_time', 'Ends', 'time', true),
+              { ...fee, required: false },
+              duration,
+              numbers('max_patients', 'Patient limit', 1, 9999),
+            ],
+            true,
+          ),
+        ]}
+        body={(d) => {
+          if (d.schedules.some((s: Row) => s.start_time >= s.end_time))
+            throw Error('Each session must end after it starts.');
+          const expanded = d.schedules.flatMap((s: Row) => {
+            const { days_of_week, ...rest } = s;
+            return (days_of_week as string[]).map((day_of_week) => ({ ...rest, day_of_week }));
+          });
+          return { schedules: expanded };
+        }}
+      />
+    );
+  }
   return (
     <>
       <Line>
@@ -166,20 +238,34 @@ function Doctors({ hospital, path }: { hospital: Row; path: string }) {
             duration,
           ]}
           body={(data) => staffLoginBody(data, ownerId)}
-          message={(r) => (r.login_created ? 'Doctor added. Login created.' : 'Doctor saved.')}
+          message={(r) =>
+            r.login_created
+              ? 'Doctor added. Login created. Click Schedule on their row to set weekly consultation hours.'
+              : 'Doctor saved. Click Schedule on their row to set weekly consultation hours.'
+          }
         />
       </Line>
       <Records
+        drawer
         rows={hospital.doctors}
         columns={[
-          'name',
-          'specialization',
-          'branch_name',
-          'consultation_fee_paise',
-          ['Sessions', (r) => r.schedules.filter((s: Row) => s.is_active).length],
+          'name||1.1',
+          'specialization||1',
+          'branch_name||1.45',
+          'consultation_fee_paise||1',
+          [
+            'Sessions',
+            (r) => {
+              const count = r.schedules.filter((s: Row) => s.is_active).length;
+              return count ? String(count) : '0 (No schedule)';
+            },
+            0.9,
+          ],
         ]}
         action="Schedule"
+        actionsWeight={1.85}
         title={(r) => r.name}
+        inline={(r) => editSchedule(r, true)}
         details={(r) => {
           const schedules = r.schedules.filter((s: Row) => s.is_active);
           return (
@@ -194,40 +280,17 @@ function Doctors({ hospital, path }: { hospital: Row; path: string }) {
                   'slot_duration_minutes',
                 ]}
               />
+              {!schedules.length && (
+                <T muted>
+                  No weekly schedule configured. Receptionists cannot book regular appointment slots until you add sessions below.
+                </T>
+              )}
               <Records
                 rows={schedules}
                 columns={['day_of_week', 'start_time', 'end_time', 'consultation_fee_paise', 'max_patients']}
                 empty="No scheduled sessions"
               />
-              <Edit
-                label="Edit schedule"
-                kind="solid"
-                path={path + '/doctors/' + r.id + '/schedule'}
-                method="put"
-                initial={schedules.length ? { schedules } : {}}
-                note={'Replace the weekly schedule for ' + r.name + '. Include every session to keep.'}
-                fields={[
-                  repeated(
-                    'schedules',
-                    'Session',
-                    [
-                      branch,
-                      select('day_of_week', 'Weekday', days, true),
-                      field('start_time', 'Starts', 'time', true),
-                      field('end_time', 'Ends', 'time', true),
-                      { ...fee, required: false },
-                      duration,
-                      numbers('max_patients', 'Patient limit', 1, 9999),
-                    ],
-                    true,
-                  ),
-                ]}
-                body={(d) => {
-                  if (d.schedules.some((s: Row) => s.start_time >= s.end_time))
-                    throw Error('Each session must end after it starts.');
-                  return d;
-                }}
-              />
+              {editSchedule(r)}
             </>
           );
         }}

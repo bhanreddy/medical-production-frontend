@@ -1,33 +1,76 @@
-import React from 'react';
-import { Page, Panel, Status, T, Line, Col, Badge, grow, useSpace } from '../ui';
+import React, { useState } from 'react';
+import { View } from 'react-native';
+import { Plus } from 'lucide-react-native';
+import { Act, Page, Panel, Status, T, Line, Col, Badge, grow, useSpace } from '../ui';
 import { permits } from '../work/policy';
 import { useWork } from '../work/context';
 import { Stats } from '../Metrics';
 import { amount } from '../owner/model';
 import { Facts, Jump, Records, Section, Split } from '../owner/Display';
-import { HospitalScope, useHospitalQuery, type HospitalScopeValue } from './shared';
+import type { Row } from '../data';
+import { BookAppointmentModal } from './Appointments';
+import { activeQueueRows } from './queueRows';
+import { HospitalScope, todayIso, useHospitalQuery, type HospitalScopeValue } from './shared';
 
 export function ReceptionDashboard() {
+  const [bookOpen, setBookOpen] = useState(false);
+  const { active } = useWork();
+  const canBook = permits(active, '/hospital/appointments');
   return (
-    <Page title="Hospital Reception" subtitle="Daily patient flow, appointments, queues, revisits, and collections">
+    <Page
+      title="Hospital Reception"
+      subtitle="Daily patient flow, appointments, queues, revisits, and collections"
+      actions={
+        canBook ? (
+          <Act label="Book appointment" icon={Plus} kind="solid" onPress={() => setBookOpen(true)} />
+        ) : undefined
+      }
+    >
       <HospitalScope dates doctorFilter>
-        {(scope) => <DashboardBody scope={scope} />}
+        {(scope) => (
+          <DashboardBody
+            scope={scope}
+            bookOpen={bookOpen && canBook}
+            onCloseBook={() => setBookOpen(false)}
+          />
+        )}
       </HospitalScope>
     </Page>
   );
 }
 
-function DashboardBody({ scope }: { scope: HospitalScopeValue }) {
+function DashboardBody({
+  scope,
+  bookOpen,
+  onCloseBook,
+}: {
+  scope: HospitalScopeValue;
+  bookOpen: boolean;
+  onCloseBook: () => void;
+}) {
   const { c } = useSpace();
   const { active } = useWork();
   const allowed = (path: string) => permits(active, '/hospital/' + path);
+  const canQueue = allowed('queue');
   const q = useHospitalQuery('/hospital/reception/dashboard', scope.params, Boolean(scope.hospitalId), 20_000);
+  const queueQ = useHospitalQuery<Row[]>(
+    '/hospital/queue',
+    {
+      hospital_id: scope.hospitalId,
+      branch_id: scope.branchId,
+      ...(scope.doctorId ? { doctor_id: scope.doctorId } : {}),
+      queue_date: scope.toDate || todayIso(),
+    },
+    Boolean(scope.hospitalId && canQueue),
+    10_000,
+  );
   const d = q.data;
   const p = d?.patient_statistics;
   const a = d?.appointment_statistics;
   const doc = d?.doctor_statistics;
   const rev = d?.revisit_statistics;
   const col = d?.collection_statistics;
+  const queuePatients = activeQueueRows(queueQ.data || []);
 
   return (
     <Status query={q}>
@@ -41,35 +84,6 @@ function DashboardBody({ scope }: { scope: HospitalScopeValue }) {
               ...(allowed('collections') ? [['Net collections', amount(col?.net_collections_paise), `${amount(col?.pending_consultation_payments_paise)} pending`] as [string,string,string]] : []),
             ]}
           />
-          <Split>
-            <Section title="Appointments">
-              <Facts
-                row={a}
-                keys={[
-                  'period_appointments|Appointments in period',
-                  'upcoming_appointments|Upcoming appointments',
-                  'confirmed_appointments|Confirmed',
-                  'arrived_patients|Arrived',
-                  'cancelled_appointments|Cancelled',
-                  'no_show_appointments|No-show',
-                ]}
-              />
-              <Jump path="/hospital/appointments" label="Manage appointments" detail="Book, confirm, reschedule, or mark arrival" />
-            </Section>
-            <Section title="Revisits">
-              <Facts
-                row={rev}
-                keys={[
-                  'today_revisits|Today revisits',
-                  'tomorrow_revisits|Tomorrow revisits',
-                  'upcoming_revisits|Upcoming revisits',
-                  'missed_revisits|Missed revisits',
-                  'completed_revisits|Completed revisits',
-                ]}
-              />
-              <Jump path="/hospital/revisits" label="Manage revisits" detail="Schedule, confirm, and check in returning patients" />
-            </Section>
-          </Split>
           <Split>
             <Section
               title="Doctors"
@@ -88,14 +102,72 @@ function DashboardBody({ scope }: { scope: HospitalScopeValue }) {
                 rows={doc?.doctor_wise || []}
                 empty="No doctors assigned"
                 columns={[
-                  'doctor_name|Doctor',
-                  'specialization',
-                  'waiting_count|Waiting',
-                  'completed_count|Completed',
+                  'doctor_name|Doctor|1.1',
+                  'specialization||1.1',
+                  'waiting_count|Waiting|0.65',
+                  'completed_count|Completed|0.75',
                 ]}
               />
             </Section>
-            {allowed('collections') && <Section title="Collections breakdown">
+            {canQueue && (
+              <Section
+                title="Patients in queue"
+                action={<Badge>{`${queuePatients.length} active`}</Badge>}
+              >
+                <Status query={queueQ}>
+                  <Records
+                    rows={queuePatients}
+                    empty="No patients currently in queue"
+                    columns={[
+                      'token_number|Token|0.75',
+                      'patient_name|Patient|1.05',
+                      'doctor_name|Doctor|1',
+                      'wait_display|Wait|0.6',
+                      'status||0.9',
+                    ]}
+                  />
+                </Status>
+                <View style={{ marginTop: 'auto' }}>
+                  <Jump path="/hospital/queue" label="Manage live queue" detail="Call next, skip, recall, or transfer tokens" />
+                </View>
+              </Section>
+            )}
+          </Split>
+          <Split>
+            <Section title="Appointments">
+              <Facts
+                row={a}
+                keys={[
+                  'period_appointments|Appointments in period',
+                  'upcoming_appointments|Upcoming appointments',
+                  'confirmed_appointments|Confirmed',
+                  'arrived_patients|Arrived',
+                  'cancelled_appointments|Cancelled',
+                  'no_show_appointments|No-show',
+                ]}
+              />
+              <View style={{ marginTop: 'auto' }}>
+                <Jump path="/hospital/appointments" label="Manage appointments" detail="Book, confirm, reschedule, or mark arrival" />
+              </View>
+            </Section>
+            <Section title="Revisits">
+              <Facts
+                row={rev}
+                keys={[
+                  'today_revisits|Today revisits',
+                  'tomorrow_revisits|Tomorrow revisits',
+                  'upcoming_revisits|Upcoming revisits',
+                  'missed_revisits|Missed revisits',
+                  'completed_revisits|Completed revisits',
+                ]}
+              />
+              <View style={{ marginTop: 'auto' }}>
+                <Jump path="/hospital/revisits" label="Manage revisits" detail="Schedule, confirm, and check in returning patients" />
+              </View>
+            </Section>
+          </Split>
+          {allowed('collections') && (
+            <Section title="Collections breakdown">
               <Panel style={{ backgroundColor: c.background }}>
                 <Line>
                   <Col style={grow}>
@@ -125,15 +197,18 @@ function DashboardBody({ scope }: { scope: HospitalScopeValue }) {
                 columns={['name|Receptionist', 'count|Receipts', 'total_display|Collected']}
               />
               <Jump path="/hospital/collections" label="Daily collections & closing" detail="Reconcile cash drawer and review breakdowns" />
-            </Section>}
-          </Split>
+            </Section>
+          )}
           <Split>
             <Jump path="/hospital/patients" label="Patient registration & search" detail="Register new patients or open visit history" />
-            {allowed('queue') && <Jump path="/hospital/queue" label="Live queue & tokens" detail="Issue tokens, call next, skip, recall, or transfer" />}
+            {canQueue && <Jump path="/hospital/queue" label="Live queue & tokens" detail="Issue tokens, call next, skip, recall, or transfer" />}
             {allowed('billing') && <Jump path="/hospital/billing" label="Consultation billing" detail="Generate invoices, record payments, and print receipts" />}
             {allowed('reports') && <Jump path="/hospital/reports" label="Hospital reports" detail="Review hospital activity and collections" />}
           </Split>
         </>
+      )}
+      {bookOpen && scope.hospitalId && (
+        <BookAppointmentModal scope={scope} onClose={onCloseBook} />
       )}
     </Status>
   );

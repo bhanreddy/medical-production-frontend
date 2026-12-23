@@ -11,7 +11,8 @@ import { desks, permits } from './policy';
 import { Reviews } from './Facilities';
 import { PatientDesk, Beds } from './PatientDesk';
 import { Jobs } from './Jobs';
-import type { Row } from '../data';
+import { DoctorDashboard } from './DoctorDashboard';
+import { formatTime12, type Row } from '../data';
 
 const descriptions: Record<string, string> = {
   clinical: 'Open an assigned chart, document a visit and place orders.',
@@ -33,6 +34,9 @@ const descriptions: Record<string, string> = {
 export function WorkHome() {
   const { active: w } = useWork();
   if (!w) return null;
+  if (w.business_type === 'HOSPITAL' && w.permissions.includes('hospital.doctor.operate')) {
+    return <DoctorDashboard />;
+  }
   const shortcuts =
     w.business_type === 'HOSPITAL'
       ? hospitalReceptionNav.flatMap((g) => g[1].map(([name, url]) => [name, url]))
@@ -123,7 +127,7 @@ function Team() {
                   'Shift',
                   (q.data?.shifts || []).map((s: Row) => ({
                     value: s.id,
-                    label: s.name + ' · ' + s.start_time,
+                    label: s.name + ' · ' + formatTime12(s.start_time) + ' – ' + formatTime12(s.end_time),
                   })),
                   true,
                 ),

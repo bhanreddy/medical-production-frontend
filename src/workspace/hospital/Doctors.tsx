@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { Act, Badge, Dialog, Field, Line, Page, Status, T, grow } from '../ui';
-import { type Row } from '../data';
+import { Act, Badge, Dialog, Field, Line, Page, Status, T, grow, useSpace } from '../ui';
+import { isDay, type Row } from '../data';
 import { Records } from '../owner/Display';
 import { amount } from '../owner/model';
 import { HospitalScope, todayIso, useHospitalQuery, type HospitalScopeValue } from './shared';
@@ -16,13 +16,19 @@ export function HospitalDoctors() {
 }
 
 function DoctorsBody({ scope }: { scope: HospitalScopeValue }) {
+  const { c } = useSpace();
   const [date, setDate] = useState(() => todayIso());
   const [slotDoc, setSlotDoc] = useState<Row | null>(null);
-  const q = useHospitalQuery<Row[]>('/hospital/doctors/availability', {
-    hospital_id: scope.hospitalId,
-    branch_id: scope.branchId,
-    date,
-  });
+  const validDate = isDay(date);
+  const q = useHospitalQuery<Row[]>(
+    '/hospital/doctors/availability',
+    {
+      hospital_id: scope.hospitalId,
+      branch_id: scope.branchId,
+      date,
+    },
+    Boolean(scope.hospitalId && validDate),
+  );
 
   const docs = (q.data || []).map((d) => ({
     ...d,
@@ -38,8 +44,19 @@ function DoctorsBody({ scope }: { scope: HospitalScopeValue }) {
   return (
     <>
       <Line>
-        <Field label="Check availability date (YYYY-MM-DD)" value={date} onChange={setDate} style={grow} />
+        <Field
+          label="Check availability date (YYYY-MM-DD)"
+          placeholder="YYYY-MM-DD"
+          value={date}
+          onChange={setDate}
+          style={grow}
+        />
       </Line>
+      {date.trim().length > 0 && !validDate && (
+        <T size={12} color={c.danger}>
+          Enter a valid calendar date as YYYY-MM-DD.
+        </T>
+      )}
       <Status query={q}>
         <Records
           rows={docs}
@@ -82,18 +99,25 @@ function DoctorSlotsModal({
   date: string;
   onClose: () => void;
 }) {
+  const reasonLabel: Record<string, string> = {
+    NO_SCHEDULE_FOR_DAY: 'No weekly schedule configured for this weekday',
+    DOCTOR_ON_APPROVED_LEAVE: 'Doctor is on approved leave on this date',
+    DOCTOR_INACTIVE: 'Doctor is currently inactive',
+  };
   const q = useHospitalQuery(`/hospital/doctors/${doctor.doctor_id}/slots`, {
     hospital_id: scope.hospitalId,
     branch_id: scope.branchId,
     date,
-  });
+  }, Boolean(scope.hospitalId && isDay(date)));
   return (
     <Dialog open title={`Slots: ${doctor.name} (${date})`} close={onClose}>
       <Status query={q}>
         {q.data && (
           <>
             {!q.data.available && (
-              <Badge tone="warning">{q.data.reason || 'Unavailable'}</Badge>
+              <Badge tone="warning">
+                {(q.data.reason && reasonLabel[q.data.reason]) || q.data.reason || 'Unavailable'}
+              </Badge>
             )}
             <Records
               rows={(q.data.slots || []).map((s: Row) => ({

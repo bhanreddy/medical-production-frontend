@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { Act, Dialog, Field, Line, Page, Problem, Status, T, Tabs, grow } from '../ui';
-import { notify, useDelay, useJob, type Row } from '../data';
+import { Act, Dialog, Field, Line, Page, Problem, Status, T, Tabs, TimeInput, grow } from '../ui';
+import { isDay, notify, useDelay, useJob, type Row } from '../data';
 import { Records } from '../owner/Display';
 import { HospitalScope, hospitalWrite, todayIso, useHospitalQuery, type HospitalScopeValue } from './shared';
 
@@ -131,8 +131,8 @@ function RevisitsBody({
         <Dialog open title={`Schedule revisit for ${schedTarget.patient_name}`} close={() => setSchedTarget(null)}>
           <Problem error={job.error} />
           <T muted size={12}>Doctor original recommendation: {String(schedTarget.recommended_date).slice(0, 10)}</T>
-          <Field label="Scheduled date (YYYY-MM-DD)" value={schedDate} onChange={setSchedDate} />
-          <Field label="Scheduled time (HH:MM)" value={schedTime} onChange={setSchedTime} />
+          <Field label="Scheduled date (YYYY-MM-DD)" placeholder="YYYY-MM-DD" value={schedDate} onChange={setSchedDate} />
+          <TimeInput label="Scheduled time" value={schedTime} onChange={setSchedTime} />
           <Line>
             <Act label="Close" kind="outline" onPress={() => setSchedTarget(null)} />
             <Act
@@ -142,6 +142,7 @@ function RevisitsBody({
               onPress={() =>
                 job.run(
                   async () => {
+                    if (!isDay(schedDate)) throw Error('Enter a valid scheduled date (YYYY-MM-DD).');
                     await hospitalWrite(`/hospital/revisits/${schedTarget.id}/schedule`, 'post', {
                       scheduled_date: schedDate,
                       scheduled_time: schedTime,

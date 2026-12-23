@@ -229,8 +229,11 @@ function Workspace({ admin, owner, clinic }: { admin?: boolean; owner?: boolean;
     .map(([id, [label]]) => [label, '/work/' + id, ClipboardList]);
   const reduced = (groups: Groups): Groups =>
     groups.map(([t, items]): Groups[number] => [t, items.filter((i) => ok(i[1]))]).filter((g) => g[1].length);
+  const isDoctor = !!place?.permissions.includes('hospital.doctor.operate');
   const staffGroups: Groups = [
-    ...(homePath === '/work' ? [['', [['My work', '/work', LayoutDashboard]]] as Groups[number]] : []),
+    ...(homePath === '/work'
+      ? [['', [[isDoctor ? 'Doctor dashboard' : 'My work', '/work', LayoutDashboard]]] as Groups[number]]
+      : []),
     ...reduced(medical ? sections : hospitalReceptionNav),
     ...(links.length ? [['Tasks', links] as Groups[number]] : []),
     ...reduced(selfService),
@@ -616,6 +619,7 @@ function Workspace({ admin, owner, clinic }: { admin?: boolean; owner?: boolean;
       <Dialog
         title={dialog}
         drawer={dialog === 'Nexsyrus ID'}
+        bleed={dialog === 'Nexsyrus ID'}
         headerIcon={dialog === 'Nexsyrus ID' ? <IdCard size={21} color={c.primary} /> : undefined}
         headerAction={dialog === 'Nexsyrus ID' ? <ThemeSwitch /> : null}
         popover={dialog === 'Notifications'}

@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
 import { Plus } from 'lucide-react-native';
 import { Page, Line, Pager, Status, Tabs } from '../ui';
-import { type Row } from '../data';
+import { day, formatTime12, type Row } from '../data';
 import { Stats } from '../Metrics';
 import { useListPage, useResource } from './api';
 import { Edit } from './Forms';
+import { saveShiftAssignments } from './shiftAssignments';
 import {
   EmployeeFilter,
   Facts,
@@ -29,7 +30,7 @@ import {
   toggle,
 } from './model';
 
-const weekly = multi('weekly_offs', 'Weekly days off', days, ['SUNDAY']);
+const weekly = multi('weekly_offs', 'Weekly days off', days, ['SUNDAY'], { allowSelectAll: true });
 const shiftFields = [
   name,
   field('code', 'Shift code', 'text', true),
@@ -40,7 +41,7 @@ const shiftFields = [
   numbers('break_duration_minutes', 'Break (minutes)', 0, 240),
   numbers('grace_period_minutes', 'Arrival grace (minutes)', 0, 120),
   numbers('early_leave_grace_minutes', 'Departure grace (minutes)', 0, 120),
-  multi('working_days', 'Working days', days, days.slice(0, 6)),
+  multi('working_days', 'Working days', days, days.slice(0, 6), { allowSelectAll: true }),
   weekly,
 ];
 function shiftBody(d: Row) {
@@ -76,34 +77,52 @@ function ShiftList({ businesses, location }: ScopeData) {
       />
     );
   }
+  function assignShift(r: Row, compact = false) {
+    return (
+      <Edit
+        label="Assign shift"
+        drawer
+        compact={compact}
+        path="/owner/shifts/assignments"
+        saveWith={saveShiftAssignments}
+        kind="solid"
+        initial={{ effective_from: day() }}
+        note={r.name + ' · ' + formatTime12(r.start_time) + ' – ' + formatTime12(r.end_time)}
+        fields={[
+          field('employee_ids', 'Employees', 'employees', true, {
+            params: { status: 'ACTIVE', business_id: r.business_id, branch_id: r.branch_id },
+          }),
+          field('effective_from', 'Effective from', 'date', true),
+          field('effective_to', 'Effective through', 'date'),
+        ]}
+        body={(v) => ({
+          ...v,
+          shift_id: r.id,
+          business_id: r.business_id,
+          branch_id: r.branch_id,
+        })}
+        message={(res) =>
+          res?.assigned_count
+            ? `${res.assigned_count} employee${res.assigned_count === 1 ? '' : 's'} assigned to ${r.name}.`
+            : 'Shift assigned.'
+        }
+      />
+    );
+  }
   return (
     <Status query={q}>
       <Line>{edit()}</Line>
       <Records
+        drawer
         rows={q.data}
         columns={['name', 'code', 'start_time', 'end_time', 'is_overnight', 'timezone']}
         title={(r) => r.name}
+        inline={(r) => assignShift(r, true)}
         details={(r) => (
           <>
             <Facts row={r} keys={shiftFields.map((f) => f.key)} />
             <Line>
-              <Edit
-                label="Assign shift"
-                path="/owner/shifts/assignments"
-                kind="solid"
-                note={r.name + ' · ' + r.start_time + ' – ' + r.end_time}
-                fields={[
-                  employee,
-                  field('effective_from', 'Effective from', 'date', true),
-                  field('effective_to', 'Effective through', 'date'),
-                ]}
-                body={(v) => ({
-                  ...v,
-                  shift_id: r.id,
-                  business_id: r.business_id,
-                  branch_id: r.branch_id,
-                })}
-              />
+              {assignShift(r)}
               {edit(r)}
             </Line>
             <Edit
