@@ -57,11 +57,15 @@ export interface CreateSaleBody {
   received_mode?: 'cash' | 'upi' | 'card';
   idempotency_key?: string;
   customer_id?: string | null;
+  visit_prescription_id?:string;
   discount: number;
   payment_mode: 'cash' | 'upi' | 'card' | 'credit';
   payment_status: 'paid' | 'partial' | 'credit';
   paid_amount: number;
   items: Array<{
+    visit_prescription_line_id?:string;
+    prescription_item_id?:string;
+    expected_revision?:number;
     medicine_id: string;
     batch_id: string;
     quantity: number;
@@ -130,6 +134,7 @@ export function buildCreateSalePayload(body: CreateSaleBody): CreateSaleBody {
       throw Error('Invalid sale line');
     subtotal += saleLinePaise(item);
     return {
+      ...(body.visit_prescription_id?{visit_prescription_line_id:item.visit_prescription_line_id,prescription_item_id:item.prescription_item_id,expected_revision:item.expected_revision}:{}),
       medicine_id: String(item.medicine_id),
       batch_id: String(item.batch_id),
       quantity: qty,
@@ -159,6 +164,7 @@ export function buildCreateSalePayload(body: CreateSaleBody): CreateSaleBody {
   }
 
   return {
+    ...(body.visit_prescription_id?{visit_prescription_id:body.visit_prescription_id}:{}),
     price_includes_tax: true,
     ...(body.received_mode ? { received_mode: body.received_mode } : {}),
     ...(body.idempotency_key ? { idempotency_key: body.idempotency_key } : {}),

@@ -1,3 +1,4 @@
+import { VisitPharmacy } from './VisitPharmacy';
 import React, { useState } from 'react';
 import { Tabs, Status, Line, T, Field } from '../ui';
 import { Edit } from '../owner/Forms';
@@ -46,9 +47,10 @@ export function Jobs({ desk }: { desk: string }) {
   const canCreate = !!instructions[kind] && w.permissions.includes(menu[desk][kind][0]);
   return (
     <>
+      {desk === 'pharmacy' && <VisitPharmacy key={w.branch_id} />}
       {options.length > 1 && <Tabs items={options} value={kind} onChange={choose} />}
       <Section
-        title={human(kind) + ' requests'}
+        title={desk === 'pharmacy' ? 'Other prescription requests' : human(kind) + ' requests'}
         action={
           canCreate ? (
             <Edit

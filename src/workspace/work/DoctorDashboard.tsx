@@ -43,10 +43,16 @@ export function DoctorDashboard() {
     20_000,
   );
 
+  const [offset, page] = useState(0);
+  const stays = useHospitalQuery<Row>(
+    '/hospital/clinical/worklist',
+    { admitted: '1', offset },
+    canWorklist && !!w?.modules?.includes('inpatient'),
+    20000,
+  );
   if (!w) return null;
-
   const stats = summarizeDoctorQueue(queueQ.data || []);
-  const visits = assignedVisits(worklistQ.data?.visits || []);
+  const visits = assignedVisits(worklistQ.data?.visits || []).filter((v: Row) => !v.admitted_at);
   const nextDoctorId = stats.nextWaiting?.doctor_id;
 
   const extraDesks = Object.entries(desks).filter(([id]) => id !== 'clinical' && permits(w, '/work/' + id));
@@ -89,6 +95,26 @@ export function DoctorDashboard() {
 
       {date.trim().length > 0 && !validDate && <Problem error="Enter a valid date in YYYY-MM-DD format." />}
 
+      {canWorklist && w.modules.includes('inpatient') && (
+        <Section title="Admitted patients">
+          <Status query={stays}>
+            <Records
+              rows={stays.data?.visits || []}
+              columns={['patient_code', 'full_name', 'ward', 'bed', 'admitted_at']}
+              empty="No active admissions assigned to you."
+              inline={(r) => (
+                <Act compact label="Open chart" onPress={() => go('/work/clinical?visit=' + r.id)} />
+              )}
+            />
+            <Line>
+              {offset > 0 && <Act label="Previous" onPress={() => page(offset - 100)} />}
+              {stays.data?.visits?.length === 100 && (
+                <Act label="More admissions" onPress={() => page(offset + 100)} />
+              )}
+            </Line>
+          </Status>
+        </Section>
+      )}
       <Stats
         items={[
           [
@@ -100,13 +126,7 @@ export function DoctorDashboard() {
           ['Completed', queueQ.isPending ? '—' : stats.completed],
           [
             canWorklist ? 'Assigned visits' : 'Skipped',
-            canWorklist
-              ? worklistQ.isPending
-                ? '—'
-                : visits.length
-              : queueQ.isPending
-                ? '—'
-                : stats.skipped,
+            canWorklist ? (worklistQ.isPending ? '—' : visits.length) : queueQ.isPending ? '—' : stats.skipped,
           ],
         ]}
       />

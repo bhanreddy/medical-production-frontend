@@ -394,3 +394,37 @@ test('checkout recovery survives process restart, isolates staff and rejects sta
   await assert.rejects(second('new-slot', null, 'failed-write'), /Storage full/);
   assert.equal(await second('new-slot'), null);
 });
+
+test('visit bills keep identical batches on separate orders and preserve the counter cart',()=>{
+  const {visitCart,checkVisitCart}=load('stores/visitBill');
+  const {createCartStore,useCartStore}=load('stores/cartStore',{zustand:require('zustand')});
+  const batch={id:'shared',mrp:12,quantity_remaining:5,expiry_date:'2030-01-01'};
+  const line={destination:'HOME',max:3,matched_product_id:'med',gst_rate:12,batches:[batch]};
+  const rx={customer:{id:'customer'},state:'VERIFIED',revision:2,lines:[
+    {...line,id:'l1',item_id:'a'}, {...line,id:'l2',item_id:'b'},
+    {...line,id:'l3',destination:'WARD'}, {...line,id:'l4',hold:'ADMIT'}]};
+  const items=visitCart(rx);
+  assert.deepEqual(items.map(i=>i.qty),[3,2]);
+  checkVisitCart(rx,rx,items);
+  assert.throws(()=>checkVisitCart({...rx,revision:3},rx,items));
+  assert.throws(()=>checkVisitCart({...rx,customer:{id:'other'}},rx,items));
+  const cart=createCartStore();
+  useCartStore.getState().setCustomer('other');
+  items.forEach(i=>cart.getState().addItem(i));
+  cart.getState().updateQty(items[1].cartKey,1);
+  assert.deepEqual(cart.getState().items.map(i=>i.qty),[3,1]);
+  assert.equal(useCartStore.getState().customerId,'other');
+  const payload=sale(items[1].allocation,{visit_prescription_id:'order'});
+  assert.equal(payload.items[0].visit_prescription_line_id,'l2');
+  assert.equal(payload.items[0].expected_revision,2);
+  assert.equal(payload.items[0].prescription_item_id,'b');
+  assert.equal(payload.visit_prescription_id,'order');
+});
+test('split batch selection never exceeds the authorized balance',()=>{
+  const {visitCart}=load('stores/visitBill');
+  const rx={state:'VERIFIED',customer:{id:'customer'},lines:[{id:'line',destination:'HOME',max:7,
+    batches:[{id:'early',quantity_remaining:2},{id:'late',quantity_remaining:6}]}]};
+  assert.deepEqual(visitCart(rx).map(i=>[i.batchId,i.qty]),[['early',2],['late',5]]);
+  assert.deepEqual(visitCart(rx,{line:'late'}).map(i=>[i.batchId,i.qty]),[['late',6],['early',1]]);
+  assert.deepEqual(visitCart({...rx,expired:true}),[]);
+});

@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { VisitHistory } from './VisitHistory';
 import { useLocalSearchParams } from 'expo-router';
 import { Page, Status, T, Line, Act, Field, Col } from '../ui';
 import { Edit } from '../owner/Forms';
@@ -56,7 +57,9 @@ const readings = (kind: string) =>
       : [];
 function entryFields(kind: string) {
   return [
-    ...(readings(kind).length ? [field('observed_at', 'Time observed', 'datetime', true), ...readings(kind)] : []),
+    ...(readings(kind).length
+      ? [field('observed_at', 'Time observed', 'datetime', true), ...readings(kind)]
+      : []),
     field('details', detailLabels[kind] || 'Clinical notes', 'notes', true, { min: 3, max: 8000 }),
   ];
 }
@@ -84,7 +87,30 @@ export function PatientDesk({ desk }: { desk: string }) {
   }, [initialVisit]);
   const q = useResource(base + '/worklist', { q: useDelay(query) }, true, 30000);
   const visits: Row[] = q.data?.visits || [];
-  const v = visits.find((r) => r.id === selected);
+  const listed = visits.find((r) => r.id === selected);
+  const direct = useResource(
+    base + '/visits/' + selected,
+    undefined,
+    !!selected && !listed && desk === 'clinical',
+    30000,
+  );
+  const v = listed || direct.data;
+  if (selected && !listed && desk === 'clinical')
+    return (
+      <>
+        <Act label="Change patient" onPress={() => open('')} />
+        <Status query={direct}>
+          {v && (
+            <>
+              <T bold>
+                {v.full_name} · {v.patient_code} · {v.visit_number}
+              </T>
+              <Chart key={v.id} v={v} desk={desk} />
+            </>
+          )}
+        </Status>
+      </>
+    );
   return (
     <Status query={q}>
       {v ? (
@@ -102,7 +128,7 @@ export function PatientDesk({ desk }: { desk: string }) {
           ) : desk === 'ledger' ? (
             <Balance v={v} />
           ) : v.assigned ? (
-            <Chart v={v} desk={desk} />
+            <Chart key={v.id} v={v} desk={desk} />
           ) : (
             <Section title="Outside your care team">
               <T>Emergency access lasts 30 minutes. Your identity and reason are recorded for review.</T>
@@ -138,7 +164,10 @@ export function PatientDesk({ desk }: { desk: string }) {
 function Assignment({ v, staff }: { v: Row; staff: Row[] }) {
   return (
     <Section title="Care team">
-      <T>Assignments expire after 24 hours. End access when handing over care.</T>
+      <T>
+        Outpatient assignments last 24 hours. Inpatient assignments end at discharge. End access when handing
+        over care.
+      </T>
       <Edit
         label="Manage assignment"
         path={base + '/access'}
@@ -169,6 +198,8 @@ function Chart({ v, desk }: { v: Row; desk: string }) {
   const w = useWork().active!;
   const q = useResource<Row[]>(base + '/chart/' + v.id, undefined, true, 30000);
   const can = (key: string) => w.permissions.includes(key);
+  const path = base + '/visits/' + v.id;
+  const history = useResource(path + '/history', undefined, desk === 'clinical', 20000);
   const kinds = entries[desk].filter((k) =>
     k === 'MEDICATION'
       ? can('clinical.administer')
@@ -180,7 +211,7 @@ function Chart({ v, desk }: { v: Row; desk: string }) {
   );
   const orders = [
     ...(can('clinical.order') ? ['LAB', 'IMAGING'] : []),
-    ...(can('clinical.prescribe') ? ['PRESCRIPTION'] : []),
+    ...(can('clinical.prescribe') && !history.data?.enabled ? ['PRESCRIPTION'] : []),
     ...(w.modules.includes('acute') && can('hospital.doctor.operate') ? ['THEATRE'] : []),
   ];
   return (
@@ -232,6 +263,9 @@ function Chart({ v, desk }: { v: Row; desk: string }) {
           />
         )}
       </Line>
+      {desk === 'clinical' && (
+        <VisitHistory path={path} visit={v.id} query={history} canPrescribe={can('clinical.prescribe')} />
+      )}
       <Section title="Signed patient history">
         <Records
           rows={q.data}
@@ -282,7 +316,13 @@ function Balance({ v }: { v: Row }) {
               select(
                 'kind',
                 'Transaction',
-                ['DEPOSIT', 'CHARGE', 'PACKAGE', 'PAYMENT', ...(!useWork().active?.employee_id ? ['REFUND'] : [])],
+                [
+                  'DEPOSIT',
+                  'CHARGE',
+                  'PACKAGE',
+                  'PAYMENT',
+                  ...(!useWork().active?.employee_id ? ['REFUND'] : []),
+                ],
                 true,
               ),
               field('description', 'Description', 'text', true),

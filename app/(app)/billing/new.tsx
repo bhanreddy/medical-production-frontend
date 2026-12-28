@@ -3,7 +3,9 @@ import { useShopAction, useWork } from '@/workspace/work/context';
 import { useAuthStore } from '@/stores/authStore';
 import { useView } from '@/workspace/session';
 import { checkoutJournal } from '@/lib/checkoutJournal';
-import { router } from 'expo-router';
+import {visitCart,checkVisitCart} from '@/stores/visitBill';
+import {useResource} from '@/workspace/owner/api';
+import { router,useLocalSearchParams } from 'expo-router';
 import React, { useEffect, useState } from 'react';
 import { View, Pressable, Platform } from 'react-native';
 import {
@@ -20,7 +22,7 @@ import {
   Wallet,
 } from 'lucide-react-native';
 import Scanner from '@/workspace/Scanner';
-import { useCartStore, type PaymentMode } from '@/stores/cartStore';
+import { useCartStore,createCartStore, type PaymentMode } from '@/stores/cartStore';
 import { type SearchResult } from '@/hooks/useProductSearch';
 import { resolveBatchFromMedicineDetail } from '@/services/productLookupService';
 import { buildCreateSalePayload, saleLinePaise } from '@/api/sales';
@@ -43,7 +45,24 @@ import { MedicineSearch } from '@/workspace/MedicineSearch';
 import { printBill } from '@/workspace/files';
 const round = (x: number) => Math.round(x * 100) / 100;
 export default function Checkout() {
-  const cart = useCartStore(),
+  const {visitRx}=useLocalSearchParams<{visitRx?:string}>();
+  const branch=useWork().active?.branch_id;
+  const user=useAuthStore(s=>s.user?.id);
+  const query=useResource('/medical/operations/visit-prescriptions/'+visitRx+'/bill',{scope:branch},!!visitRx);
+  if(visitRx&&(!query.data||query.error))return <Page title="Visit bill"><T>{query.error?'This prescription cannot be loaded.':'Loading prescription…'}</T><Problem error={query.error} retry={query.refetch}/><Act label="Back to pharmacy" onPress={()=>router.back()}/></Page>;
+  return <Sale key={[user,branch,visitRx].join(':')} initial={visitRx?query.data:undefined}/>;
+}
+function Sale({initial}:{initial?:Row}){
+  // Snapshot a linked bill in its own store so the regular counter cart stays intact.
+  const [rx]=useState(initial);
+  const [preferred,prefer]=useState<Record<string,string>>({});
+  const [useBill]=useState(()=>{
+    if(!rx)return useCartStore;
+    const store=createCartStore();
+    store.setState({customerId:rx.customer?.id,items:visitCart(rx)});
+    return store;
+  });
+  const cart = useBill(),
     { width, phone, c, muted, subtle } = useSpace(),
     small = width < 1024,
     job = useJob(),
@@ -91,6 +110,7 @@ export default function Checkout() {
   const base = cart.getSubtotal(),
     pct = !canDiscount ? 0 : Math.min(100, Math.max(0, (Number(discount) || 0) * (unit === '₹' && base ? 100 / base : 1)));
   const items = cart.items.map((i) => ({
+    ...i.allocation,
     medicine_id: i.product.id,
     batch_id: i.batchId,
     quantity: i.qty,
@@ -111,6 +131,7 @@ export default function Checkout() {
     limit = Number(customer.data?.credit_limit || 0);
   const reset = () => {
     cart.clearCart();
+    if(rx)router.replace('/work/pharmacy' as never);
     setTender('cash');
     off('');
     pay('');
@@ -177,12 +198,14 @@ export default function Checkout() {
         if (journal?.slot !== slot || journal.key || !user?.id) throw Error('Check the previous sale first.');
         if (!items.length) throw Error('Add a medicine before confirming.');
         if (blocked) throw Error(blocked);
+        if(rx)checkVisitCart(await read('/medical/operations/visit-prescriptions/'+rx.id+'/bill'),rx,cart.items);
         if (mode === 'upi' && !verified) {
           open(vpa ? 'qr' : 'missing_config');
           return;
         }
         open('closed');
         const payload = buildCreateSalePayload({
+          visit_prescription_id:rx?.id,
           customer_id: cart.customerId,
           discount: 0,
           payment_mode: mode,
@@ -200,7 +223,7 @@ export default function Checkout() {
         }
         let id: string;
         try {
-          if (useAuthStore.getState().user?.id !== user.id || useCartStore.getState().checkout?.key !== key)
+          if (useAuthStore.getState().user?.id !== user.id || useBill.getState().checkout?.key !== key)
             throw Error('The workspace changed.');
           const { data } = await api.post('/sales', payload, {
             headers: { 'x-idempotency-key': key },
@@ -263,14 +286,14 @@ export default function Checkout() {
           if (data.status !== 'cancelled' && !(data.status === 'confirmed' && data.id))
             throw Error('Could not verify the invoice. Check Billing.');
           if (await checkoutJournal(slot) === interrupted) await checkoutJournal(slot, interrupted, null);
-          useCartStore.setState({ checkout: null });
+          useBill.setState({ checkout: null });
           setJournal({ slot, key: null });
           if (data.status === 'confirmed') {
             reset();
             router.replace(('/sales/' + data.id) as never);
             notify('Invoice saved. No new payment was taken.');
           } else {
-            notify('No invoice was saved. Review the bill before confirming.', 'info');
+            notify('No invoice was saved. Reconcile any money received before retrying.', 'info');
           }
         })} />
       </Panel>
@@ -301,7 +324,18 @@ export default function Checkout() {
           }}
         >
           <Col style={small ? { width: '100%' } : grow}>
-            <Line style={{ flexWrap: 'nowrap', alignItems: 'flex-start', gap: 5 }}>
+            {rx?<Panel>
+              <T bold>{rx.full_name} · {rx.patient_code} · {rx.visit_number}</T>
+              <T>{rx.doctor_name} · Last pickup {rx.deadline}</T>
+              <T muted>Check batches and reduce quantities for a partial pickup. Changing a batch resets quantities.</T>
+              {rx.lines.filter((l:Row)=>l.destination==='HOME').map((l:Row)=><Col key={l.id}>
+                <T bold>{l.name} · {l.remaining} {l.unit} remaining</T>
+                {!l.max||!l.batches.length?<T muted>Unavailable or held · excluded from bill</T>:l.batches.length>1&&<Line>{l.batches.map((b:Row)=><Act key={b.id} compact kind={(preferred[l.id]||l.batches[0].id)===b.id?'solid':'outline'} label={b.batch_number+' · '+b.quantity_remaining+' available'} onPress={()=>{
+                const p={...preferred,[l.id]:b.id};prefer(p);useBill.setState({items:visitCart(rx,p),checkout:null});pay('');
+                }}/>)}</Line>}
+              </Col>)}
+              <Act label="Return to pharmacy" kind="outline" onPress={()=>router.back()}/>
+            </Panel>:<Line style={{ flexWrap: 'nowrap', alignItems: 'flex-start', gap: 5 }}>
               <View style={grow}>
                 <MedicineSearch label="" key={seed} initial={code} sell onPick={add} />
               </View>
@@ -312,7 +346,7 @@ export default function Checkout() {
                 only
                 onPress={() => scan(true)}
               />
-            </Line>
+            </Line>}
             <Panel style={{ padding: 0 }}>
               <Line
                 style={{
@@ -344,15 +378,15 @@ export default function Checkout() {
                   >
                     <ShoppingCart size={20} color={c.primary} />
                   </View>
-                  <T bold>Scan a barcode or search to start</T>
+                  <T bold>{rx?'No eligible medicines in this bill':'Scan a barcode or search to start'}</T>
                   <T muted size={13} style={{ textAlign: 'center', maxWidth: 325 }}>
-                    Enter adds the highlighted medicine. Ctrl+Enter confirms the sale.
+                    {rx?'Return to the pharmacy to check stock and eligibility.':'Enter adds the highlighted medicine. Ctrl+Enter confirms the sale.'}
                   </T>
                 </Col>
               ) : (
                 cart.items.map((i) => (
                   <Line
-                    key={i.batchId}
+                    key={i.cartKey??i.batchId}
                     style={{
                       paddingHorizontal: 14,
                       paddingBottom: 12,
@@ -378,7 +412,7 @@ export default function Checkout() {
                         icon={Minus}
                         kind="outline"
                         onPress={() =>
-                          i.qty === 1 ? cart.removeItem(i.batchId) : cart.updateQty(i.batchId, i.qty - 1)
+                          i.qty === 1 ? cart.removeItem(i.cartKey??i.batchId) : cart.updateQty(i.cartKey??i.batchId, i.qty - 1)
                         }
                       />
                       <Field
@@ -386,7 +420,7 @@ export default function Checkout() {
                         style={{ width: 58 }}
                         number
                         value={String(i.qty)}
-                        onChange={(v) => cart.updateQty(i.batchId, Math.max(1, Math.floor(Number(v) || 1)))}
+                        onChange={(v) => cart.updateQty(i.cartKey??i.batchId, Math.max(1, Math.floor(Number(v) || 1)))}
                       />
                       <Act
                         compact
@@ -394,7 +428,7 @@ export default function Checkout() {
                         label="Increase"
                         icon={Plus}
                         kind="outline"
-                        onPress={() => cart.updateQty(i.batchId, i.qty + 1)}
+                        onPress={() => cart.updateQty(i.cartKey??i.batchId, i.qty + 1)}
                       />
                     </Line>
                     <T bold>{money(i.qty * i.mrp)}</T>
@@ -404,7 +438,7 @@ export default function Checkout() {
                       only
                       compact
                       kind="quiet"
-                      onPress={() => cart.removeItem(i.batchId)}
+                      onPress={() => cart.removeItem(i.cartKey??i.batchId)}
                     />
                   </Line>
                 ))
@@ -424,7 +458,7 @@ export default function Checkout() {
                   Due {money(customer.data?.outstanding_balance)} · Limit {money(limit)}
                 </T>
                 <Problem error={customer.error} retry={customer.refetch} />
-                <Act label="Remove customer" kind="quiet" onPress={() => cart.setCustomer(null)} />
+                {!rx&&<Act label="Remove customer" kind="quiet" onPress={() => cart.setCustomer(null)} />}
               </>
             ) : (
               <>

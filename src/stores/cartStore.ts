@@ -14,6 +14,8 @@ interface Product {
 export interface CartItem {
   product: Product;
   batchId: string;
+  allocation?: { visit_prescription_line_id: string; prescription_item_id: string; expected_revision: number };
+  cartKey?: string;
   batchNumber?: string;
   expiry?: string;
   qty: number;
@@ -76,74 +78,79 @@ const initialState: CartState = {
   paymentMode: 'cash',
 };
 
-export const useCartStore = create<CartStore>((set, get) => ({
-  ...initialState,
-  checkoutKey: (payload, generate) => {
-    const body = JSON.stringify(payload);
-    const current = get().checkout;
-    if (current?.body === body) return current.key;
-    const key = generate();
-    set({ checkout: { body, key } });
-    return key;
-  },
+export const createCartStore = () =>
+  create<CartStore>((set, get) => ({
+    ...initialState,
+    checkoutKey: (payload, generate) => {
+      const body = JSON.stringify(payload);
+      const current = get().checkout;
+      if (current?.body === body) return current.key;
+      const key = generate();
+      set({ checkout: { body, key } });
+      return key;
+    },
 
-  addItem: (item) =>
-    set((state) => {
-      const cappedQty = Math.min(item.qty, item.maxQty);
-      const existing = state.items.find((i) => i.batchId === item.batchId);
-      if (existing) {
-        return {
-          items: state.items.map((i) =>
-            i.batchId === item.batchId ? { ...i, qty: Math.min(i.qty + item.qty, i.maxQty) } : i,
-          ),
-        };
-      }
-      return { items: [...state.items, { ...item, qty: cappedQty }] };
-    }),
+    addItem: (item) =>
+      set((state) => {
+        const cappedQty = Math.min(item.qty, item.maxQty);
+        const existing = state.items.find((i) => (i.cartKey ?? i.batchId) === (item.cartKey ?? item.batchId));
+        if (existing) {
+          return {
+            items: state.items.map((i) =>
+              (i.cartKey ?? i.batchId) === (item.cartKey ?? item.batchId)
+                ? { ...i, qty: Math.min(i.qty + item.qty, i.maxQty) }
+                : i,
+            ),
+          };
+        }
+        return { items: [...state.items, { ...item, qty: cappedQty }] };
+      }),
 
-  removeItem: (batchId) =>
-    set((state) => ({
-      items: state.items.filter((i) => i.batchId !== batchId),
-    })),
+    removeItem: (batchId) =>
+      set((state) => ({
+        items: state.items.filter((i) => (i.cartKey ?? i.batchId) !== batchId),
+      })),
 
-  updateQty: (batchId, qty) =>
-    set((state) => ({
-      items: state.items.map((i) =>
-        i.batchId === batchId ? { ...i, qty: Math.min(Math.max(0, qty), i.maxQty) } : i,
-      ),
-    })),
+    updateQty: (batchId, qty) =>
+      set((state) => ({
+        items: state.items.map((i) =>
+          (i.cartKey ?? i.batchId) === batchId ? { ...i, qty: Math.min(Math.max(0, qty), i.maxQty) } : i,
+        ),
+      })),
 
-  setCustomer: (customerId) => set({ customerId }),
+    setCustomer: (customerId) => set({ customerId }),
 
-  setDiscount: (pct) => set({ discountPct: Math.min(100, Math.max(0, pct)) }),
+    setDiscount: (pct) => set({ discountPct: Math.min(100, Math.max(0, pct)) }),
 
-  setPaymentMode: (mode) => set({ paymentMode: mode }),
+    setPaymentMode: (mode) => set({ paymentMode: mode }),
 
-  clearCart: () => set(initialState),
+    clearCart: () => set(initialState),
 
-  getSubtotal: () => {
-    const { items } = get();
-    return items.reduce((sum, item) => sum + calcLineTotal(item), 0);
-  },
+    getSubtotal: () => {
+      const { items } = get();
+      return items.reduce((sum, item) => sum + calcLineTotal(item), 0);
+    },
 
-  getDiscountAmount: () => {
-    const { items, discountPct } = get();
-    const subtotal = items.reduce((sum, item) => sum + calcLineTotal(item), 0);
-    return subtotal * (discountPct / 100);
-  },
+    getDiscountAmount: () => {
+      const { items, discountPct } = get();
+      const subtotal = items.reduce((sum, item) => sum + calcLineTotal(item), 0);
+      return subtotal * (discountPct / 100);
+    },
 
-  getTotal: () => {
-    const { items, discountPct } = get();
-    const subtotal = items.reduce((sum, item) => sum + calcLineTotal(item), 0);
-    return subtotal * (1 - discountPct / 100);
-  },
+    getTotal: () => {
+      const { items, discountPct } = get();
+      const subtotal = items.reduce((sum, item) => sum + calcLineTotal(item), 0);
+      return subtotal * (1 - discountPct / 100);
+    },
 
-  getGstTotal: () => {
-    const { items } = get();
-    return items.reduce((sum, item) => sum + calcLineGst(item), 0);
-  },
+    getGstTotal: () => {
+      const { items } = get();
+      return items.reduce((sum, item) => sum + calcLineGst(item), 0);
+    },
 
-  getItemCount: () => {
-    return get().items.reduce((sum, item) => sum + item.qty, 0);
-  },
-}));
+    getItemCount: () => {
+      return get().items.reduce((sum, item) => sum + item.qty, 0);
+    },
+  }));
+
+export const useCartStore = createCartStore();

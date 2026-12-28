@@ -279,6 +279,7 @@ export default function Prescriptions() {
         )
       }
     >
+      {can&&<Panel><T bold>Hospital patient or handwritten prescription?</T><T muted>Use the visit queue or patient ID to attach medicines to the hospital chart.</T><Act label="Open hospital dispensing queue" kind="outline" onPress={()=>go('/work/pharmacy')}/></Panel>}
       <Tabs
         items={['NEEDS_REVIEW', 'VERIFIED', 'PARTIALLY_DISPENSED', 'DISPENSED', 'REJECTED', 'ALL']}
         value={status}

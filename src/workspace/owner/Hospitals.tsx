@@ -7,7 +7,7 @@ import { Stats } from '../Metrics';
 import { useResource } from './api';
 import { Edit } from './Forms';
 import { Facts, Records, Section, Scope, active, options, type ScopeData } from './Display';
-import { amount, days, employee, field, multi, numbers, repeated, select } from './model';
+import { amount, days, employee, field, multi, numbers, toggle, repeated, select } from './model';
 import { address, email, hours, name, phone, zone } from './Organization';
 import { Expense } from './Finance';
 import { AddEmployee, StaffDetail, useRoleOptions } from './People';
@@ -18,6 +18,8 @@ const config = [
   field('hospital_type', 'Hospital type'),
   field('registration_authority', 'Registration authority'),
   field('registration_number', 'Registration number'),
+  toggle('visit_pharmacy_enabled','Enable linked hospital prescriptions'),
+  numbers('pickup_days','Default pickup days, including the issue date',1,3650),
   field('default_consultation_fee_paise', 'Default consultation fee', 'money'),
   zone,
   phone,
