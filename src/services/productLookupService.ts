@@ -17,6 +17,8 @@ export interface SearchResult {
   bestBatchId: string | null;
   /** Stock and price already returned by search; checkout revalidates stock. */
   bestBatch?: MedicineBatchRow;
+  /** All sellable batches sorted FEFO (earliest valid expiry first). */
+  batches?: Array<MedicineBatchRow & { qty: number }>;
 }
 
 /** Keep only matching suggestions while the next network search is in flight. */
@@ -119,6 +121,7 @@ export function computeSearchResultForProduct(
           quantity_remaining: stockedSellable[0].qty,
         }
       : undefined,
+    batches: stockedSellable.map((b) => ({ ...b, quantity_remaining: b.qty })),
   };
 }
 
@@ -158,6 +161,10 @@ export function mapMedicineSearchResult(m: any, allowExpired: boolean, today: st
       mrp: Number(batch.mrp || 0),
       purchase_rate: Number(batch.purchase_price ?? batch.purchase_rate ?? 0),
       sales_rate: Number(batch.sales_rate ?? batch.mrp ?? 0),
+      pack: batch.pack != null ? Number(batch.pack) : undefined,
+      retail_rate: batch.retail_rate != null ? Number(batch.retail_rate) : null,
+      wholesale_rate: batch.wholesale_rate != null ? Number(batch.wholesale_rate) : null,
+      wholesale: batch.wholesale != null ? Number(batch.wholesale) : null,
       expiry_date: batch.expiry_date || today,
       created_at: batch.created_at,
       updated_at: batch.updated_at,

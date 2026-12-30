@@ -116,13 +116,15 @@ export function useScreen() {
 }
 export type Screen = ReturnType<typeof useScreen>;
 
-export function useBillQuote(input: Row, enabled: boolean) {
-  const [override, toggle] = useState<string[]>([]),
+export function useBillQuote(input: Row, enabled: boolean, initialOverrides: string[] = []) {
+  const [override, toggle] = useState<string[]>(initialOverrides),
     [approval, approve] = useState<Row>(),
-    [review, show] = useState(false);
+    [review, show] = useState(false),
+    [allowLoss, setAllowLoss] = useState(false);
   const [resumed, resume] = useState<{ amount: number; key: string }>();
   const request = {
     ...input,
+    allow_loss: allowLoss || undefined,
     items: input.items.map((i: Row) => ({ ...i, wholesale: override.includes(i.batch_id) })),
   };
   const q = useQuery({
@@ -133,10 +135,16 @@ export function useBillQuote(input: Row, enabled: boolean) {
     refetchOnWindowFocus: true,
     refetchInterval: 6000,
     enabled: enabled && request.items.length > 0,
-    queryFn: async ({ signal }) =>
-      (await api.post('/counter/quote', request, { signal })).data.data.lines as Row[],
+    queryFn: async ({ signal }) => {
+      const payload = (await api.post('/counter/quote', request, { signal })).data.data;
+      return {
+        lines: (payload.lines || []) as Row[],
+        summary: (payload.summary || null) as Row | null,
+      };
+    },
   });
-  const rows = q.data || [],
+  const rows = q.data?.lines || [],
+    summary = q.data?.summary || null,
     current = rows.reduce((s, i) => s + i.total, 0) / 100;
   const [confirmed, confirm] = useState<Row[]>([]);
   const changes = rows.flatMap((r, k) => {
@@ -148,13 +156,13 @@ export function useBillQuote(input: Row, enabled: boolean) {
   const sameCart = resumed?.key === JSON.stringify(input.items.map((i: Row) => [i.batch_id, i.quantity]));
   const changed = changes.length > 0 || (rows.length > 0 && sameCart && resumed?.amount !== current);
   useEffect(() => {
-    if (!changed && q.data) {
-      confirm(q.data);
+    if (!changed && q.data?.lines) {
+      confirm(q.data.lines);
       resume(undefined);
     }
   }, [q.data, changed]);
   const items = request.items.map((i: Row, k: number) => ({ ...i, price_version: rows[k]?.version }));
-  const signature = JSON.stringify({ ...request, items });
+  const signature = JSON.stringify({ ...request, allow_loss: undefined, items });
   useEffect(() => {
     if (approval && approval.signature !== signature) approve(undefined);
     if (override.some((id) => !input.items.some((i: Row) => i.batch_id === id)))
@@ -162,7 +170,10 @@ export function useBillQuote(input: Row, enabled: boolean) {
   }, [signature, approval]);
   const approved =
     approval?.signature === signature && approval?.until > Date.now() ? approval.id : undefined;
-  const needsApproval = rows.some((r) => r.override) && !approved;
+  const hasBlocked = rows.some((r) => r.blocked);
+  const needsWholesaleApproval = rows.some((r) => r.override) && !approved;
+  const needsLossApproval = hasBlocked && !approved;
+  const needsApproval = needsWholesaleApproval;
   const blocked = q.error
     ? msg(q.error)
     : !request.items.length
@@ -171,9 +182,9 @@ export function useBillQuote(input: Row, enabled: boolean) {
         ? 'Checking latest prices…'
         : changed
           ? 'Confirm updated prices.'
-          : rows.some((l) => l.blocked)
-            ? 'Below cost. Review the affected batch.'
-            : needsApproval
+          : hasBlocked && !approved
+            ? 'Below cost. Review or approve loss sale.'
+            : needsWholesaleApproval
               ? 'Approve wholesale pricing.'
               : '';
   function reset() {
@@ -181,15 +192,18 @@ export function useBillQuote(input: Row, enabled: boolean) {
     toggle([]);
     approve(undefined);
     resume(undefined);
+    setAllowLoss(false);
     show(false);
   }
   return {
     q,
     items,
     rows,
+    summary,
     blocked,
     current,
     approved,
+    allowLoss: Boolean(hasBlocked && approved && approval?.allowLoss),
     reset,
     restore: (prices: Row[] | undefined, amount: number, cart: Row[]) => {
       if (prices?.length) confirm(prices);
@@ -198,6 +212,11 @@ export function useBillQuote(input: Row, enabled: boolean) {
     overrides: override,
     changed,
     needsApproval,
+    needsLossApproval,
+    openLossApproval: () => {
+      setAllowLoss(true);
+      show(true);
+    },
     switchRate: (id: string) => {
       approve(undefined);
       toggle((o) => (o.includes(id) ? o.filter((x) => x !== id) : [...o, id]));
@@ -237,29 +256,56 @@ export function useBillQuote(input: Row, enabled: boolean) {
             />
           </Panel>
         )}
-        {needsApproval && !changed && (
-          <Act label="Approve wholesale" kind="outline" onPress={() => show(true)} />
+        {(needsWholesaleApproval || needsLossApproval) && !changed && (
+          <Line>
+            {needsWholesaleApproval && (
+              <Act
+                label="Approve wholesale"
+                kind="outline"
+                onPress={() => {
+                  setAllowLoss(hasBlocked);
+                  show(true);
+                }}
+              />
+            )}
+            {needsLossApproval && (
+              <Act
+                label="Approve loss sale"
+                kind="danger"
+                onPress={() => {
+                  setAllowLoss(true);
+                  show(true);
+                }}
+              />
+            )}
+          </Line>
         )}
         {review && (
           <PinDialog
-            title="Approve wholesale"
+            title={hasBlocked && allowLoss ? 'Approve below-cost sale' : 'Approve wholesale'}
             close={() => show(false)}
             action="Approve"
             onSubmit={async (pin, reason) => {
               const { data } = await api.post(
                 '/counter/quote',
-                { ...request, items, pin, reason },
+                { ...request, allow_loss: allowLoss || hasBlocked, items, pin, reason },
                 { 'axios-retry': { retries: 0 } },
               );
-              approve({ signature, id: data.data.approval, until: Date.now() + 290000 });
+              approve({
+                signature,
+                id: data.data.approval,
+                allowLoss: allowLoss || hasBlocked,
+                until: Date.now() + 290000,
+              });
               show(false);
             }}
           >
             {rows.map(
               (r, k) =>
-                r.override && (
-                  <T key={k}>
-                    {r.name} × {r.quantity} · {money(r.automatic / 100)} → {money(r.gross / 100)}
+                (r.override || r.blocked) && (
+                  <T key={k} bold={!!r.blocked}>
+                    {r.name} × {r.quantity} · {r.blocked ? 'Below cost · ' : ''}
+                    {money(r.automatic / 100)} → {money(r.total / 100)}
                   </T>
                 ),
             )}

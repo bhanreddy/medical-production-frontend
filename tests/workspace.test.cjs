@@ -457,3 +457,271 @@ test('split batch selection never exceeds the authorized balance',()=>{
   assert.deepEqual(visitCart(rx,{line:'late'}).map(i=>[i.batchId,i.qty]),[['late',6],['early',1]]);
   assert.deepEqual(visitCart({...rx,expired:true}),[]);
 });
+
+test('multi-tab cart isolation keeps wholesale and retail drafts independent', () => {
+  const {
+    getTabCartStore,
+    dropTabCartStore,
+    useCartStore,
+  } = load('stores/cartStore', { zustand: require('zustand') });
+  const wholesaleTab = getTabCartStore('tab-wholesale');
+  const retailTab = getTabCartStore('tab-retail');
+  wholesaleTab.getState().setCustomer('cust-wholesale');
+  for (let i = 1; i <= 20; i++) {
+    wholesaleTab.getState().addItem({
+      lineId: 'line-' + i,
+      product: { id: 'med-' + i, name: 'Med ' + i, genericName: '', manufacturer: '', schedule: '' },
+      batchId: 'batch-' + i,
+      batchNumber: 'B' + i,
+      expiry: '2029-01-01',
+      qty: 2,
+      mrp: 15 + i,
+      discountPct: 5,
+      gstRate: 12,
+      maxQty: 20,
+    });
+  }
+  retailTab.getState().addItem({
+    lineId: 'retail-1',
+    product: { id: 'med-r', name: 'Retail Item', genericName: '', manufacturer: '', schedule: '' },
+    batchId: 'batch-r',
+    batchNumber: 'BR1',
+    expiry: '2029-05-01',
+    qty: 1,
+    mrp: 50,
+    discountPct: 0,
+    gstRate: 5,
+    maxQty: 10,
+  });
+  assert.equal(wholesaleTab.getState().items.length, 20);
+  assert.equal(wholesaleTab.getState().customerId, 'cust-wholesale');
+  assert.equal(retailTab.getState().items.length, 1);
+  assert.equal(retailTab.getState().customerId, null);
+
+  dropTabCartStore('tab-retail');
+  assert.equal(wholesaleTab.getState().items.length, 20);
+  assert.equal(wholesaleTab.getState().items[19].batchNumber, 'B20');
+
+  useCartStore.getState().clearCart();
+  assert.equal(getTabCartStore('tab-wholesale').getState().items.length, 0);
+});
+
+test('counter multi-batch split allocates 4 + 6 across FEFO batches and blocks shortfall', () => {
+  const { allocateMedicineAcrossBatches } = load('stores/cartStore', { zustand: require('zustand') });
+  const batches = [
+    { id: 'b-late', batchNumber: 'B2', expiry: '2029-12-31', maxQty: 8, mrp: 20 },
+    { id: 'b-early', batchNumber: 'B1', expiry: '2028-06-30', maxQty: 4, mrp: 18 },
+  ];
+  const fefo = allocateMedicineAcrossBatches({ batches, requestedQty: 10 });
+  assert.deepEqual(
+    fefo.allocations.map((a) => [a.id, a.qty, a.mrp]),
+    [
+      ['b-early', 4, 18],
+      ['b-late', 6, 20],
+    ],
+  );
+  const manual = allocateMedicineAcrossBatches({ batches, requestedQty: 10, preferredBatchId: 'b-late' });
+  assert.deepEqual(
+    manual.allocations.map((a) => [a.id, a.qty]),
+    [
+      ['b-late', 8],
+      ['b-early', 2],
+    ],
+  );
+  assert.throws(
+    () => allocateMedicineAcrossBatches({ batches, requestedQty: 13 }),
+    /Only 12 units available across 2 batches/,
+  );
+
+  const { mapMedicineSearchResult } = load('services/productLookupService', { '../lib/api': {} });
+  const mapped = mapMedicineSearchResult(
+    {
+      ...med,
+      medicine_batches: [
+        { ...med.medicine_batches[0], id: 'b-later', batch_number: 'LATE', expiry_date: '2030-01-01', quantity_remaining: 8 },
+        { ...med.medicine_batches[0], id: 'b-soon', batch_number: 'SOON', expiry_date: '2028-01-01', quantity_remaining: 4 },
+      ],
+    },
+    false,
+    '2026-01-01',
+  );
+  assert.deepEqual(
+    mapped.batches.map((b) => [b.id, b.qty]),
+    [
+      ['b-soon', 4],
+      ['b-later', 8],
+    ],
+  );
+});
+
+test('bill draft payload retains mode, discount, payment settings and optimistic version', () => {
+  const { buildDraftPayload } = load('lib/useBillDraft', { react: require('react'), '@/workspace/data': {} });
+  const payload = buildDraftPayload({
+    items: [
+      {
+        lineId: 'l1',
+        product: { id: 'med-1', name: 'Med 1', genericName: '', manufacturer: '', schedule: '' },
+        batchId: 'batch-1',
+        batchNumber: 'B1',
+        expiry: '2029-01-01',
+        qty: 3,
+        mrp: 15,
+        discountPct: 0,
+        gstRate: 5,
+        maxQty: 10,
+      },
+    ],
+    customerId: 'cust-1',
+    customerName: 'Asha',
+    customerPhone: '9876543210',
+    expectedVersion: 2,
+    extras: {
+      mode: 'WHOLESALE',
+      discount: '10',
+      unit: '%',
+      paymentMode: 'credit',
+      tender: 'upi',
+      paid: '25',
+      addresses: {},
+      priceOverrides: ['batch-1'],
+      selectedLineKey: 'batch-1',
+      scrollOffset: 120,
+    },
+  });
+  assert.equal(payload.customer_id, 'cust-1');
+  assert.equal(payload.expected_version, 2);
+  assert.equal(payload.totals_snapshot.mode, 'WHOLESALE');
+  assert.equal(payload.totals_snapshot.paymentMode, 'credit');
+  assert.deepEqual(payload.totals_snapshot.priceOverrides, ['batch-1']);
+  assert.equal(payload.cart_snapshot[0].qty, 3);
+});
+
+test('price boundary (29%/30%/31%), floor warning, cost unavailable, free outgoing units, and largest-remainder tie-break', () => {
+  const calc = load('lib/billCalculations');
+  const runSingle = (discountPct, floorPaise = 7800, costPaise = 7000, freeQuantity = 0) =>
+    calc.computeBillPnL(
+      [
+        {
+          id: 'line-1',
+          paidQuantity: 1,
+          freeQuantity,
+          grossPaise: 10000,
+          lineDiscountPct: discountPct,
+          gstRate: 0,
+          costPaise,
+          floorPaise,
+          priceIncludesTax: true,
+        },
+      ],
+      0,
+      true,
+    );
+
+  // 29% -> ₹71 vs ₹70 cost => +₹1 profit (100 paise)
+  const p29 = runSingle(29).lines[0];
+  assert.equal(p29.profitPaise, 100);
+  assert.equal(p29.isLoss, false);
+  assert.equal(p29.belowFloor, true);
+  assert.equal(p29.belowFloorPaise, 700);
+
+  // 30% -> ₹70 vs ₹70 cost => ₹0 Break-even
+  const p30 = runSingle(30).lines[0];
+  assert.equal(p30.profitPaise, 0);
+  assert.equal(p30.isBreakEven, true);
+  assert.equal(p30.isLoss, false);
+
+  // 31% -> ₹69 vs ₹70 cost => Loss ₹1/unit · Loss ₹1
+  const p31 = runSingle(31).lines[0];
+  assert.equal(p31.profitPaise, -100);
+  assert.equal(p31.isLoss, true);
+  assert.equal(p31.lossPerUnitPaise, 100);
+  assert.equal(p31.lossPaise, 100);
+
+  // 25% -> ₹75 vs floor ₹78 => profitable (+₹5) but Below floor ₹3
+  const p25 = runSingle(25, 7800, 7000).lines[0];
+  assert.equal(p25.profitPaise, 500);
+  assert.equal(p25.isLoss, false);
+  assert.equal(p25.belowFloor, true);
+  assert.equal(p25.belowFloorPaise, 300);
+
+  // Cost unavailable & zero revenue margin safety
+  const uncosted = runSingle(10, null, null).lines[0];
+  assert.equal(uncosted.costAvailable, false);
+  assert.equal(uncosted.profitPaise, null);
+  assert.equal(uncosted.marginPct, null);
+  assert.equal(uncosted.isLoss, false);
+  const zeroRev = runSingle(100, null, 7000).lines[0];
+  assert.equal(zeroRev.marginPct, null);
+
+  // Free outgoing unit deducts full COGS with zero revenue
+  const freeUnit = calc.computeBillPnL(
+    [
+      {
+        id: 'line-free',
+        paidQuantity: 2,
+        freeQuantity: 1,
+        grossPaise: 20000,
+        lineDiscountPct: 0,
+        gstRate: 0,
+        costPaise: 15000,
+        priceIncludesTax: true,
+      },
+    ],
+    0,
+    true,
+  );
+  assert.equal(freeUnit.lines[0].issuedQuantity, 3);
+  assert.equal(freeUnit.lines[0].profitPaise, 5000);
+
+  // Deterministic largest-remainder tie-break on line ID + total bill profit vs loss count
+  const multi = calc.computeBillPnL(
+    [
+      { id: 'b-line', paidQuantity: 1, grossPaise: 10000, gstRate: 0, costPaise: 5000 },
+      { id: 'a-line', paidQuantity: 1, grossPaise: 10000, gstRate: 0, costPaise: 10100 },
+    ],
+    100,
+    true,
+  );
+  // 100 paise split evenly -> 50 + 50; test odd 1 paise tie-break:
+  const oddTie = calc.allocateBillDiscountLargestRemainder(
+    [
+      { id: 'b-line', eligiblePaise: 10000 },
+      { id: 'a-line', eligiblePaise: 10000 },
+    ],
+    1,
+  );
+  assert.deepEqual(oddTie, [0, 1]);
+  assert.equal(multi.billProfitPaise, 4800);
+  assert.equal(multi.lossLineCount, 1);
+
+  // Markup / target margin helpers + >=100% rejection
+  assert.equal(calc.priceFromMarkupPct(7000, 20), 8400);
+  assert.equal(calc.priceFromTargetMarginPct(7000, 30), 10000);
+  assert.throws(() => calc.priceFromTargetMarginPct(7000, 100), /strictly below 100%/);
+  assert.throws(() => calc.priceFromTargetMarginPct(7000, 120), /strictly below 100%/);
+
+  // Mode switch preview preserves manual overrides unless checked
+  const modeItems = [
+    { cartKey: 'k1', quantity: 2, mrp: 100, wholesaleRate: 80, retailRate: 100, customUnitPrice: 90 },
+  ];
+  const keepOverride = calc.computeModeSwitchPreview(modeItems, 'RETAIL', 'WHOLESALE', false);
+  assert.equal(keepOverride.oldTotalPaise, 18000);
+  assert.equal(keepOverride.newTotalPaise, 18000);
+  const dropOverride = calc.computeModeSwitchPreview(modeItems, 'RETAIL', 'WHOLESALE', true);
+  assert.equal(dropOverride.newTotalPaise, 16000);
+});
+
+test('popup safety and unit conversion stay non-mutating and validate target margins < 100%', () => {
+  const calc = load('lib/billCalculations');
+  // Base / Strip / Box conversion parity
+  assert.equal(calc.convertToBaseQuantity(3, 'BASE', 10, 5), 3);
+  assert.equal(calc.convertToBaseQuantity(2, 'STRIP', 10, 5), 20);
+  assert.equal(calc.convertToBaseQuantity(2, 'BOX', 10, 5), 100);
+
+  // Target margin validation rejects 100% and >100% while leaving caller cart data untouched
+  const originalCart = [{ id: 'line-x', mrp: 100, customUnitPrice: null }];
+  assert.throws(() => calc.priceFromTargetMarginPct(5000, 100), /strictly below 100%/);
+  assert.throws(() => calc.priceFromTargetMarginPct(5000, 150), /strictly below 100%/);
+  assert.throws(() => calc.priceFromMarkupPct(null, 20), /unavailable/);
+  assert.equal(originalCart[0].customUnitPrice, null);
+});

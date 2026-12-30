@@ -15,7 +15,7 @@ import * as Haptics from 'expo-haptics';
 import type GorhomBottomSheet from '@gorhom/bottom-sheet';
 
 import { useTheme } from '@/hooks/useTheme';
-import { useCustomer, useRecordPayment } from '@/hooks/useCustomers';
+import { useCustomer, useRecordPayment, useUpdateCustomer } from '@/hooks/useCustomers';
 import { formatCurrency, formatDate, getInitials } from '@/utils/format';
 import { BottomSheet } from '@/components/ui/BottomSheet';
 import { useCartStore } from '@/stores/cartStore';
@@ -55,6 +55,7 @@ export default function PatientDetailScreen() {
   const { customer, recent_sales = [] } = customerData;
   const score = customer.importanceScore ?? 0;
   const starsFilled = Math.round(score / 20);
+  const updateCustomer = useUpdateCustomer();
 
   const handleWhatsApp = () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -275,6 +276,29 @@ export default function PatientDetailScreen() {
               <Button title="New sale" variant="secondary" onPress={handleNewSale} style={{ flex: 1 }} />
               <Button title="Message" variant="secondary" onPress={handleWhatsApp} style={{ flex: 1 }} />
             </View>
+            {canDispense && (
+              <View style={[styles.quickActionsRow, { marginTop: 8, alignItems: 'center' }]}>
+                <Text style={{ color: theme.colors.text.secondary, fontSize: 13, marginRight: 8 }}>
+                  Default pricing:
+                </Text>
+                <Button
+                  title="Retail"
+                  variant={customer.pricingMode !== 'WHOLESALE' ? 'primary' : 'secondary'}
+                  onPress={() =>
+                    updateCustomer.mutate({ id: customer.id, body: { pricing_mode: 'RETAIL' } })
+                  }
+                  style={{ flex: 1 }}
+                />
+                <Button
+                  title="Wholesale"
+                  variant={customer.pricingMode === 'WHOLESALE' ? 'primary' : 'secondary'}
+                  onPress={() =>
+                    updateCustomer.mutate({ id: customer.id, body: { pricing_mode: 'WHOLESALE' } })
+                  }
+                  style={{ flex: 1 }}
+                />
+              </View>
+            )}
           </View>
 
           {/* Purchase History */}

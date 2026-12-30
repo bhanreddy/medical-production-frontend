@@ -40,5 +40,9 @@ export interface Batch extends BaseEntity {
   mrp: number;
   purchase_rate: number;
   sales_rate: number;
+  pack?: number;
+  retail_rate?: number | null;
+  wholesale_rate?: number | null;
+  wholesale?: number | null;
   barcode?: string; // Optional batch-specific barcode
 }

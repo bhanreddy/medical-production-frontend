@@ -60,7 +60,7 @@ export function MedicineSearch({
       <Problem error={error} />
       {isSearching && <ActivityIndicator color={c.primary} />}
       {!isSearching && q.length >= 2 && !results.length && !error && <T muted>No matching medicines</T>}
-      {results.map(({ product: p, totalStock, bestBatch, nearestExpiry }, i) => (
+      {results.map(({ product: p, totalStock, bestBatch, nearestExpiry, batches }, i) => (
         <Pressable
           key={p.id}
           onHoverIn={() => highlight(i)}
@@ -84,6 +84,7 @@ export function MedicineSearch({
               {bestBatch && (
                 <T size={11}>
                   {bestBatch.batch_number} · Exp {nearestExpiry}
+                  {batches && batches.length > 1 ? ` · +${batches.length - 1} more batch${batches.length > 2 ? 'es' : ''}` : ''}
                 </T>
               )}
             </Col>

@@ -344,7 +344,7 @@ function Workspace({ admin, owner, clinic }: { admin?: boolean; owner?: boolean;
       return;
     if (!/^F\d+$/.test(e.key)) return;
     if (
-      (path === '/billing/new' && ['F2', 'F4', 'F7', 'F8', 'F9'].includes(e.key)) ||
+      (path === '/billing/new' && ['F2', 'F4', 'F6', 'F7', 'F8', 'F9'].includes(e.key)) ||
       (path === '/purchases/new' && ['F4', 'F6', 'F12'].includes(e.key)) ||
       (path === '/inventory' && e.key === 'F6')
     )

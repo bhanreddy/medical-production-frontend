@@ -10,11 +10,12 @@ import { useShopAction, useWork } from '@/workspace/work/context';
 import { useAuthStore } from '@/stores/authStore';
 import { useView } from '@/workspace/session';
 import { useWalkInDraft } from '@/lib/useWalkInDraft';
+import { useBillDraft, type DraftSaveStatus, type ServerDraftSnapshot } from '@/lib/useBillDraft';
 import { checkoutJournal } from '@/lib/checkoutJournal';
 import { visitCart, checkVisitCart } from '@/stores/visitBill';
 import { useResource } from '@/workspace/owner/api';
 import { router, useLocalSearchParams } from 'expo-router';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { View, Pressable, Platform, Image } from 'react-native';
 import {
   ScanBarcode,
@@ -30,13 +31,42 @@ import {
   Wallet,
 } from 'lucide-react-native';
 import Scanner from '@/workspace/Scanner';
-import { useCartStore, createCartStore, type PaymentMode } from '@/stores/cartStore';
+import {
+  useCartStore,
+  createCartStore,
+  getTabCartStore,
+  dropTabCartStore,
+  allocateMedicineAcrossBatches,
+  type CartItem,
+  type PaymentMode,
+  type SellableBatchOption,
+} from '@/stores/cartStore';
 import { type SearchResult } from '@/hooks/useProductSearch';
 import { resolveBatchFromMedicineDetail } from '@/services/productLookupService';
 import { buildCreateSalePayload } from '@/api/sales';
+import { ProfitLossDialog, PricingModeSwitchDialog } from '@/workspace/PnLModal';
+import { BatchPriceDrawer, StockAdjustDrawer } from '@/workspace/PosDrawers';
+import {
+  resolveItemRateForMode,
+  type BillingUnitType,
+  type PricingMode,
+} from '@/lib/billCalculations';
 import { buildUpiPaymentUri } from '@/lib/upiPaymentUri';
 import { UpiPaymentSheet, type UpiModalState } from '@/components/pos/UpiPaymentSheet';
-import { Page, T, Col, Line, Panel, Act, Field, Dialog, Problem, useSpace, grow } from '@/workspace/ui';
+import {
+  Page,
+  T,
+  Col,
+  Line,
+  Panel,
+  Act,
+  Field,
+  Dialog,
+  Problem,
+  Badge,
+  useSpace,
+  grow,
+} from '@/workspace/ui';
 import {
   useGet,
   api,
@@ -71,74 +101,334 @@ export default function Checkout() {
     );
   return <Bills key={[user, branch, visitRx].join(':')} initial={visitRx ? query.data : undefined} />;
 }
+type TabMeta = {
+  mode: 'RETAIL' | 'WHOLESALE';
+  customerName?: string;
+  lineCount: number;
+  total: number;
+  draftStatus?: DraftSaveStatus;
+};
+
+function restoreStoreFromDraft(tabId: string, snap: ServerDraftSnapshot) {
+  const store = getTabCartStore(tabId);
+  const items: CartItem[] = (snap.cart_snapshot || [])
+    .filter((i) => i.medicine && i.batch && Number(i.qty) > 0)
+    .map((i) => ({
+      lineId: i.lineId || randomUUID(),
+      product: i.product || {
+        id: i.medicine,
+        name: 'Medicine',
+        genericName: '',
+        manufacturer: '',
+        schedule: '',
+      },
+      batchId: i.batch,
+      batchNumber: i.batchNumber,
+      expiry: i.expiry,
+      qty: Number(i.qty),
+      freeQty: i.freeQty ? Number(i.freeQty) : 0,
+      unitType: i.unitType || 'BASE',
+      packSize: i.packSize ? Number(i.packSize) : undefined,
+      stripsPerBox: i.stripsPerBox ? Number(i.stripsPerBox) : undefined,
+      customUnitPrice: i.customUnitPrice != null ? Number(i.customUnitPrice) : null,
+      customRatePaise: i.customRatePaise != null ? Number(i.customRatePaise) : null,
+      retailRate: i.retailRate != null ? Number(i.retailRate) : null,
+      wholesaleRate: i.wholesaleRate != null ? Number(i.wholesaleRate) : null,
+      wholesalePrice: i.wholesalePrice != null ? Number(i.wholesalePrice) : null,
+      purchasePrice: i.purchasePrice != null ? Number(i.purchasePrice) : null,
+      maxQty: Number(i.maxQty || i.qty),
+      mrp: Number(i.mrp || 0),
+      discountPct: Number(i.discountPct || 0),
+      gstRate: Number(i.gstRate || 0),
+    }));
+  const mode = snap.totals_snapshot?.paymentMode || 'cash';
+  store.setState({
+    items,
+    customerId: snap.customer_id || null,
+    paymentMode: mode,
+    checkout: null,
+  });
+}
+
 function Bills({ initial }: { initial?: Row }) {
   const user = useAuthStore((s) => s.user),
-    branch = useWork().active?.branch_id;
+    branch = useWork().active?.branch_id,
+    { c, muted } = useSpace();
   const registry = ['bills', user?.id, branch, initial?.id || 'counter'].join('.');
   const [tabs, setTabs] = useState<string[]>([]),
     [index, select] = useState(0);
+  const [restored, setRestored] = useState<Record<string, ServerDraftSnapshot>>({});
+  const [tabMeta, setTabMeta] = useState<Record<string, TabMeta>>({});
+  const [closePrompt, setClosePrompt] = useState<string | null>(null);
+  const [closingBusy, setClosingBusy] = useState(false);
   const screen = useScreen();
+
   useEffect(() => {
     let live = true;
-    void checkoutJournal(registry)
-      .then(async (saved) => {
-        if (!live) return;
-        if (saved) {
-          setTabs(JSON.parse(saved));
-          return;
-        }
-        const first = [randomUUID()];
+    const init = async () => {
+      let localTabs: string[] | null = null;
+      try {
+        const saved = await checkoutJournal(registry);
+        if (saved) localTabs = JSON.parse(saved);
+      } catch {
+        localTabs = null;
+      }
+
+      let serverDrafts: ServerDraftSnapshot[] = [];
+      if (!initial && user?.id && branch) {
         try {
-          await checkoutJournal(registry, null, JSON.stringify(first));
-          if (live) setTabs(first);
+          const res = await api.get('/pos/drafts');
+          serverDrafts = Array.isArray(res.data?.data) ? res.data.data : [];
         } catch {
-          const next = await checkoutJournal(registry);
-          if (live) setTabs(next ? JSON.parse(next) : first);
+          serverDrafts = [];
         }
-      })
-      .catch(() => {
-        if (live) setTabs([randomUUID()]);
-      });
+      }
+      if (!live) return;
+
+      const restoredMap: Record<string, ServerDraftSnapshot> = {};
+      const seededMeta: Record<string, TabMeta> = {};
+      for (const d of serverDrafts) {
+        restoredMap[d.draft_id] = d;
+        restoreStoreFromDraft(d.draft_id, d);
+        seededMeta[d.draft_id] = {
+          mode: d.totals_snapshot?.mode === 'WHOLESALE' ? 'WHOLESALE' : 'RETAIL',
+          customerName: d.customer_snapshot?.name || undefined,
+          lineCount: Array.isArray(d.cart_snapshot) ? d.cart_snapshot.length : 0,
+          total: Number(d.totals_snapshot?.amount || 0),
+          draftStatus: 'saved',
+        };
+      }
+
+      let nextTabs = localTabs && localTabs.length ? [...localTabs] : [];
+      if (serverDrafts.length > 0) {
+        const serverIds = serverDrafts.map((d) => d.draft_id);
+        const onlyEmptyPlaceholder =
+          nextTabs.length === 1 && !getTabCartStore(nextTabs[0]).getState().items.length && !serverIds.includes(nextTabs[0]);
+        if (!nextTabs.length || onlyEmptyPlaceholder) {
+          nextTabs = serverIds;
+        } else {
+          for (const sid of serverIds) {
+            if (!nextTabs.includes(sid)) nextTabs.push(sid);
+          }
+        }
+      }
+      if (!nextTabs.length) {
+        nextTabs = [randomUUID()];
+      }
+      // Pick up customer pre-selected from Patients view when opening fresh counter.
+      const pendingCustomer = !initial ? useCartStore.getState().customerId : null;
+      if (pendingCustomer) {
+        const firstStore = getTabCartStore(nextTabs[0]);
+        if (!firstStore.getState().customerId) {
+          firstStore.getState().setCustomer(pendingCustomer);
+        }
+        useCartStore.getState().setCustomer(null);
+      }
+
+      try {
+        await checkoutJournal(registry, undefined, nextTabs.length ? JSON.stringify(nextTabs) : null);
+      } catch {
+        /* non-fatal local registry sync */
+      }
+      if (!live) return;
+      setRestored(restoredMap);
+      setTabMeta((prev) => ({ ...seededMeta, ...prev }));
+      setTabs(nextTabs);
+    };
+    void init();
     return () => {
       live = false;
     };
-  }, [registry]);
+  }, [registry, initial?.id, user?.id, branch]);
+
   const change = (i: number) => {
     if (index !== i) screen.clear();
     select(i);
   };
+
+  const addTab = () => {
+    if (!tabs.length) return;
+    const id = randomUUID();
+    const next = [...tabs, id];
+    void checkoutJournal(registry, JSON.stringify(tabs), JSON.stringify(next))
+      .then(() => {
+        setTabs(next);
+        change(next.length - 1);
+      })
+      .catch(() => notify('Bill tabs changed. Reopen the counter.', 'error'));
+  };
+
+  const removeTabNow = async (tabId: string, deleteServerDraft = true) => {
+    const pos = tabs.indexOf(tabId);
+    if (pos === -1 || tabs.length <= 1) return;
+    const next = tabs.filter((t) => t !== tabId);
+    try {
+      await checkoutJournal(registry, JSON.stringify(tabs), JSON.stringify(next));
+      if (deleteServerDraft && !initial) {
+        try {
+          await api.delete('/pos/drafts/' + tabId);
+        } catch {
+          /* ignore */
+        }
+      }
+      dropTabCartStore(tabId);
+      setRestored((prev) => {
+        const copy = { ...prev };
+        delete copy[tabId];
+        return copy;
+      });
+      setTabMeta((prev) => {
+        const copy = { ...prev };
+        delete copy[tabId];
+        return copy;
+      });
+      setTabs(next);
+      setClosePrompt(null);
+      if (index === pos) change(Math.max(0, pos - 1));
+      else if (index > pos) select(index - 1);
+    } catch {
+      notify('Check other tabs', 'error');
+    }
+  };
+
+  const parkAndClose = async (tabId: string) => {
+    const store = getTabCartStore(tabId).getState();
+    const snap = restored[tabId];
+    setClosingBusy(true);
+    try {
+      await api.post('/pos/park', {
+        cart: store.items.map((i) => ({ medicine: i.product.id, batch: i.batchId, qty: i.qty })),
+        customer: { id: store.customerId },
+        totals: {
+          discount: snap?.totals_snapshot?.discount || '',
+          unit: snap?.totals_snapshot?.unit || '₹',
+          amount: tabMeta[tabId]?.total ?? store.getTotal(),
+          prices: [],
+        },
+        notes: 'Parked from tab',
+      });
+      await removeTabNow(tabId, true);
+      notify('Bill parked and tab closed.');
+    } catch (e) {
+      notify(e instanceof Error ? e.message : 'Could not park bill.', 'error');
+    } finally {
+      setClosingBusy(false);
+    }
+  };
+
+  useKeys((e) => {
+    if (document.querySelector('[aria-modal="true"]') || !tabs.length) return;
+    if (e.altKey && (e.key === 'n' || e.key === 'N') && !initial) {
+      e.preventDefault();
+      if (!e.repeat) addTab();
+    } else if (e.altKey && (e.key === 'j' || e.key === 'J') && tabs.length > 1) {
+      e.preventDefault();
+      change((index + 1) % tabs.length);
+    }
+  });
+
+  const promptIndex = closePrompt ? tabs.indexOf(closePrompt) : -1;
+
   return (
     <View style={{ flex: 1 }}>
-      <View style={{ paddingHorizontal: 12, paddingVertical: 6 }}>
+      <View style={{ paddingHorizontal: 12, paddingVertical: 8, borderBottomWidth: 1, borderColor: c.border }}>
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
-          contentContainerStyle={{ alignItems: 'center', gap: 6 }}
+          contentContainerStyle={{ alignItems: 'center', gap: 8 }}
         >
-          {tabs.map((id, i) => (
-            <Act
-              key={id}
-              compact
-              kind={index === i ? 'solid' : 'outline'}
-              label={(initial && i === 0 ? 'Rx bill ' : 'Bill ') + (i + 1)}
-              onPress={() => change(i)}
-            />
-          ))}
+          {tabs.map((id, i) => {
+            const active = index === i;
+            const meta = tabMeta[id];
+            const storeItems = getTabCartStore(id).getState().items;
+            const lineCount = meta?.lineCount ?? storeItems.length;
+            const total = meta?.total ?? getTabCartStore(id).getState().getTotal();
+            const modeLabel = meta?.mode === 'WHOLESALE' ? 'Wholesale' : 'Retail';
+            const customerLabel = meta?.customerName || 'Walk-in';
+            const canClose = tabs.length > 1 && !(initial && i === 0);
+            return (
+              <View
+                key={id}
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  borderWidth: 1,
+                  borderColor: active ? c.primary : c.border,
+                  borderBottomWidth: active ? 3 : 1,
+                  borderBottomColor: active ? c.primary : c.border,
+                  backgroundColor: active ? c.primaryLight : c.surface,
+                  borderRadius: 10,
+                  overflow: 'hidden',
+                }}
+              >
+                <Pressable
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: active }}
+                  onPress={() => change(i)}
+                  style={{ paddingHorizontal: 11, paddingVertical: 6, gap: 2 }}
+                >
+                  <Line style={{ gap: 6, flexWrap: 'nowrap' }}>
+                    <T bold={active} size={13} color={active ? c.primary : c.text.primary}>
+                      {(initial && i === 0 ? 'Rx bill ' : 'Bill ') + (i + 1)}
+                    </T>
+                    <View
+                      style={{
+                        paddingHorizontal: 6,
+                        paddingVertical: 1,
+                        borderRadius: 5,
+                        backgroundColor: meta?.mode === 'WHOLESALE' ? c.accentLight : c.surface,
+                        borderWidth: 1,
+                        borderColor: c.border,
+                      }}
+                    >
+                      <T size={10} bold color={meta?.mode === 'WHOLESALE' ? c.accent : muted}>
+                        {modeLabel}
+                      </T>
+                    </View>
+                  </Line>
+                  <T size={11} muted lines={1}>
+                    {customerLabel} · {lineCount} {lineCount === 1 ? 'line' : 'lines'} · {money(total)}
+                  </T>
+                </Pressable>
+                {canClose && (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={'Close Bill ' + (i + 1)}
+                    onPress={() => {
+                      const hasLines =
+                        (meta?.lineCount ?? getTabCartStore(id).getState().items.length) > 0 ||
+                        !!getTabCartStore(id).getState().customerId;
+                      if (hasLines) setClosePrompt(id);
+                      else void removeTabNow(id, true);
+                    }}
+                    style={{
+                      paddingHorizontal: 8,
+                      paddingVertical: 10,
+                      alignSelf: 'stretch',
+                      justifyContent: 'center',
+                    }}
+                  >
+                    <X size={14} color={muted} />
+                  </Pressable>
+                )}
+              </View>
+            );
+          })}
           <Act
             label="+ New bill"
             compact
-            disabled={!tabs.length}
+            disabled={!tabs.length || !!initial}
             kind="soft"
-            onPress={() => {
-              const next = [...tabs, randomUUID()];
-              void checkoutJournal(registry, JSON.stringify(tabs), JSON.stringify(next))
-                .then(() => {
-                  setTabs(next);
-                  change(next.length - 1);
-                })
-                .catch(() => notify('Bill tabs changed. Reopen the counter.', 'error'));
-            }}
+            onPress={addTab}
           />
+          {tabs.length > 1 && (
+            <Act
+              label="Next · Alt+J"
+              compact
+              kind="outline"
+              onPress={() => change((index + 1) % tabs.length)}
+            />
+          )}
           {screen.panel}
         </ScrollView>
       </View>
@@ -146,51 +436,94 @@ function Bills({ initial }: { initial?: Row }) {
         <Sale
           key={id}
           initial={i === 0 ? initial : undefined}
+          restored={restored[id]}
           active={index === i}
           tab={id}
           first={i === 0}
           tabs={tabs}
           screen={screen}
+          onMeta={(nextMeta) =>
+            setTabMeta((prev) => {
+              const cur = prev[id];
+              if (
+                cur &&
+                cur.mode === nextMeta.mode &&
+                cur.customerName === nextMeta.customerName &&
+                cur.lineCount === nextMeta.lineCount &&
+                cur.total === nextMeta.total &&
+                cur.draftStatus === nextMeta.draftStatus
+              )
+                return prev;
+              return { ...prev, [id]: nextMeta };
+            })
+          }
           close={
-            i > 0 && i === tabs.length - 1
+            tabs.length > 1 && !(initial && i === 0)
               ? () => {
-                  const next = tabs.slice(0, -1);
-                  void checkoutJournal(registry, JSON.stringify(tabs), JSON.stringify(next))
-                    .then(() => {
-                      setTabs(next);
-                      change(i - 1);
-                    })
-                    .catch(() => notify('Check other tabs', 'error'));
+                  const hasLines =
+                    (tabMeta[id]?.lineCount ?? getTabCartStore(id).getState().items.length) > 0;
+                  if (hasLines) setClosePrompt(id);
+                  else void removeTabNow(id, true);
                 }
               : undefined
           }
         />
       ))}
+      <Dialog
+        title={promptIndex >= 0 ? `Close Bill ${promptIndex + 1}?` : 'Close bill?'}
+        open={!!closePrompt}
+        close={() => !closingBusy && setClosePrompt(null)}
+      >
+        <T>This bill has unsaved counter items. Park it for later recall or discard this draft tab.</T>
+        <Line>
+          <Act
+            label="Park & close"
+            busy={closingBusy}
+            onPress={() => closePrompt && void parkAndClose(closePrompt)}
+          />
+          <Act
+            label="Discard & close"
+            kind="danger"
+            disabled={closingBusy}
+            onPress={() => closePrompt && void removeTabNow(closePrompt, true)}
+          />
+          <Act
+            label="Cancel"
+            kind="outline"
+            disabled={closingBusy}
+            onPress={() => setClosePrompt(null)}
+          />
+        </Line>
+      </Dialog>
     </View>
   );
 }
 function Sale({
   initial,
+  restored,
   active,
   tab,
   first,
   tabs,
   screen,
+  onMeta,
   close,
 }: {
   initial?: Row;
+  restored?: ServerDraftSnapshot;
   active: boolean;
   tab: string;
   first: boolean;
   tabs: string[];
   screen: Screen;
+  onMeta: (meta: TabMeta) => void;
   close?: () => void;
 }) {
   // Snapshot a linked bill in its own store so the regular counter cart stays intact.
   const [rx] = useState(initial);
   const [preferred, prefer] = useState<Record<string, string>>({});
   const [useBill] = useState(() => {
-    if (!rx) return first ? useCartStore : createCartStore();
+    if (!rx) return getTabCartStore(tab);
     const store = createCartStore();
     store.setState({ customerId: rx.customer?.id, items: visitCart(rx) });
     return store;
@@ -201,6 +534,7 @@ function Sale({
     job = useJob(),
     allow = useShopAction('medical.pos.operate'),
     canDiscount = useShopAction('medical.approve'),
+    canAdjustStock = useShopAction('medical.inventory.manage'),
     canDispense = useShopAction('medical.dispense');
   const user = useAuthStore((s) => s.user);
   const clinic = useView((s) => s.id) || user?.clinicId;
@@ -247,8 +581,34 @@ function Sale({
     staleTime: 0,
     gcTime: 0,
   });
-  const [tender, setTender] = useState<'cash' | 'upi' | 'card'>('cash');
-  const [addresses, setAddresses] = useState<Record<string, string>>({});
+  const [tender, setTender] = useState<'cash' | 'upi' | 'card'>(
+    () => (restored?.totals_snapshot?.tender as 'cash' | 'upi' | 'card') || 'cash',
+  );
+  const [addresses, setAddresses] = useState<Record<string, string>>(
+    () => restored?.totals_snapshot?.addresses || {},
+  );
+  const [selectedLineKey, setSelectedLineKey] = useState<string | null>(
+    () => restored?.totals_snapshot?.selectedLineKey || null,
+  );
+  const [batchPicker, setBatchPicker] = useState<{ line: CartItem; options: SellableBatchOption[] } | null>(
+    null,
+  );
+  const scrollRef = useRef<ScrollView | null>(null);
+  const scrollYRef = useRef(Number(restored?.totals_snapshot?.scrollOffset || 0));
+  const lastFocusRef = useRef<HTMLElement | null>(null);
+  const captureFocus = () => {
+    if (Platform.OS === 'web' && typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) {
+      lastFocusRef.current = document.activeElement;
+    }
+  };
+  const restoreFocus = () => {
+    if (Platform.OS === 'web') {
+      requestAnimationFrame(() => {
+        lastFocusRef.current?.focus?.();
+        lastFocusRef.current = null;
+      });
+    }
+  };
   const restricted = cart.items.filter(
     (item, index, all) =>
       item.product.schedule === 'SCHEDULE_H1' &&
@@ -267,9 +627,19 @@ function Sale({
   const [customerIndex, highlight] = useState(0);
   const [search, find] = useState(''),
     term = useDelay(search),
-    [discount, off] = useState(''),
-    [unit, changeUnit] = useState('₹'),
-    [paid, pay] = useState(''),
+    [discount, off] = useState(() => String(restored?.totals_snapshot?.discount || '')),
+    [unit, changeUnit] = useState(() => (restored?.totals_snapshot?.unit === '%' ? '%' : '₹')),
+    [paid, pay] = useState(() => String(restored?.totals_snapshot?.paid || '')),
+    [billPricingMode, setBillPricingMode] = useState<PricingMode>(() =>
+      restored?.totals_snapshot?.mode === 'WHOLESALE' ? 'WHOLESALE' : 'RETAIL',
+    ),
+    [modeSwitchPrompt, setModeSwitchPrompt] = useState<{
+      target: PricingMode;
+      customerName?: string | null;
+    } | null>(null),
+    [pnlOpen, setPnlOpen] = useState(false),
+    [priceDrawerOpen, setPriceDrawerOpen] = useState(false),
+    [stockDrawerOpen, setStockDrawerOpen] = useState(false),
     [clear, arm] = useState(false),
     [upi, open] = useState<UpiModalState>('closed');
   const customers = useGet<Row[]>(
@@ -281,22 +651,58 @@ function Sale({
   const shop = useGet('/clinics/me'),
     vpa = shop.data?.upi_vpa || '',
     name = shop.data?.name || 'Medical shop';
-  const listBase = cart.getSubtotal(),
-    pct = !canDiscount
-      ? 0
-      : Math.min(100, Math.max(0, (Number(discount) || 0) * (unit === '₹' && listBase ? 100 / listBase : 1)));
-  const requested = cart.items.map((i) => ({
+  const eligibleAfterLineRupees = cart.items.reduce((sum, i) => {
+    const rate =
+      i.customUnitPrice != null
+        ? i.customUnitPrice
+        : resolveItemRateForMode(
+            {
+              cartKey: i.cartKey ?? i.batchId,
+              quantity: i.qty,
+              mrp: i.mrp,
+              retailRate: i.retailRate,
+              wholesaleRate: i.wholesaleRate,
+              wholesale: i.wholesalePrice,
+              packSize: i.packSize,
+              discountPct: i.discountPct,
+              customUnitPrice: i.customUnitPrice,
+            },
+            billPricingMode,
+          );
+    const lineDisc = canDiscount ? Math.min(100, Math.max(0, Number(i.discountPct) || 0)) : 0;
+    return sum + rate * i.qty * (1 - lineDisc / 100);
+  }, 0);
+  const billDiscountRupees = !canDiscount
+    ? 0
+    : unit === '%'
+      ? round((eligibleAfterLineRupees * Math.min(100, Math.max(0, Number(discount) || 0))) / 100)
+      : Math.max(0, Number(discount) || 0);
+  const requested = cart.items.map((i, idx) => ({
     ...i.allocation,
+    line_id: i.lineId || `${i.batchId}:${idx}`,
     medicine_id: i.product.id,
     batch_id: i.batchId,
     quantity: i.qty,
+    free_quantity: i.freeQty || 0,
+    pricing_mode: billPricingMode,
+    ...(i.unitType ? { unit_type: i.unitType } : {}),
+    ...(i.customUnitPrice != null ? { unit_price: i.customUnitPrice } : {}),
+    ...(i.customRatePaise != null ? { strip_rate_paise: i.customRatePaise } : {}),
     mrp: i.mrp,
     gst_rate: i.gstRate,
-    discount_pct: pct,
+    discount_pct: canDiscount ? Math.min(100, Math.max(0, Number(i.discountPct) || 0)) : 0,
   }));
   const quote = useBillQuote(
-    { tab_id: tab, customer_id: cart.customerId, visit_prescription_id: rx?.id, items: requested },
+    {
+      tab_id: tab,
+      customer_id: cart.customerId,
+      visit_prescription_id: rx?.id,
+      pricing_mode: billPricingMode,
+      discount: canDiscount ? billDiscountRupees : 0,
+      items: requested,
+    },
     active && allow && !hold && !pending,
+    restored?.totals_snapshot?.priceOverrides || [],
   );
   const items = quote.items,
     rows = quote.rows;
@@ -315,23 +721,80 @@ function Sale({
     if (!active || !screen.linked) setPreview(false);
   }, [active, screen.linked]);
   useEffect(() => {
+    if (active && scrollYRef.current > 0) {
+      requestAnimationFrame(() => scrollRef.current?.scrollTo({ y: scrollYRef.current, animated: false }));
+    }
+  }, [active]);
+  useEffect(() => {
     if (!active || !preview || pending || hold) return;
-    if (!quote.q.data || !previewable) {
+    if (!rows.length || !previewable) {
       screen.clear();
       return;
     }
-    void screen.preview(quote.q.data).catch(() => setPreview(false));
+    void screen.preview(rows).catch(() => setPreview(false));
   }, [preview, quote.q.data, previewable, active, hold, pending]);
   const mode = cart.paymentMode,
     credit = mode === 'credit',
     received = paid.trim() ? Number(paid) : credit ? 0 : due,
     balance = Math.max(0, round(due - received)),
     limit = Number(customer.data?.credit_limit || 0);
+  const activeBillMode: 'RETAIL' | 'WHOLESALE' =
+    billPricingMode === 'WHOLESALE' || rows.some((r) => r.override || r.wholesaleSales > 0)
+      ? 'WHOLESALE'
+      : 'RETAIL';
+  const billDraft = useBillDraft({
+    draftId: tab,
+    enabled: !rx && !!user?.id && !!branch && journal?.slot === slot && !hold && !pending && !draft.saved,
+    initialVersion: restored?.draft_version ?? 1,
+    items: cart.items,
+    customerId: cart.customerId,
+    customerName: customer.data?.name || restored?.customer_snapshot?.name || null,
+    customerPhone: customer.data?.phone || restored?.customer_snapshot?.phone || null,
+    extras: {
+      mode: activeBillMode,
+      discount,
+      unit,
+      paymentMode: mode,
+      tender,
+      paid,
+      addresses,
+      priceOverrides: quote.overrides,
+      selectedLineKey,
+      scrollOffset: scrollYRef.current,
+    },
+  });
+  useEffect(() => {
+    onMeta({
+      mode: activeBillMode,
+      customerName: cart.customerId ? customer.data?.name || restored?.customer_snapshot?.name || 'Customer' : undefined,
+      lineCount: cart.items.length,
+      total: rows.length ? due : cart.getTotal(),
+      draftStatus: billDraft.status,
+    });
+  }, [
+    onMeta,
+    activeBillMode,
+    cart.customerId,
+    customer.data?.name,
+    restored?.customer_snapshot?.name,
+    cart.items.length,
+    due,
+    rows.length,
+    billDraft.status,
+  ]);
   const reset = () => {
     setPreview(false);
     screen.clear();
     quote.reset();
     setAddresses({});
+    setBillPricingMode('RETAIL');
+    setModeSwitchPrompt(null);
+    setPnlOpen(false);
+    setPriceDrawerOpen(false);
+    setStockDrawerOpen(false);
+    setSelectedLineKey(null);
+    scrollYRef.current = 0;
+    void billDraft.discard();
     cart.clearCart();
     if (rx) router.replace('/work/pharmacy' as never);
     setTender('cash');
@@ -356,6 +819,7 @@ function Sale({
         },
         notes: 'Counter',
       });
+      await billDraft.discard();
       await draft.clear();
       reset();
     }, 'Bill parked');
@@ -415,34 +879,117 @@ function Sale({
       batchNumber: b.batch_number,
       expiry: b.expiry || b.expiry_date,
       qty,
+      packSize: b.pack != null ? Number(b.pack) : undefined,
+      retailRate: b.retail_rate != null ? Number(b.retail_rate) : null,
+      wholesaleRate: b.wholesale_rate != null ? Number(b.wholesale_rate) : null,
+      wholesalePrice: b.wholesale != null ? Number(b.wholesale) : null,
+      purchasePrice:
+        b.purchase_price != null && Number(b.purchase_price) > 0
+          ? Number(b.purchase_price)
+          : b.purchase_rate != null && Number(b.purchase_rate) > 0
+            ? Number(b.purchase_rate)
+            : null,
       maxQty: Number(b.quantity_remaining),
       mrp: Number(b.mrp),
       discountPct: 0,
       gstRate: Number(p.gst_rate),
     };
   }
+  function normalizeBatchRows(rawBatches: Row[] = []): SellableBatchOption[] {
+    const today = new Date(Date.now() + 19800000).toISOString().slice(0, 10);
+    return rawBatches
+      .filter(
+        (b) =>
+          !b.is_disposed &&
+          !b.is_recalled &&
+          !b.cold_hold &&
+          Number(b.quantity_remaining ?? b.qty ?? 0) > 0 &&
+          (!b.expiry_date || String(b.expiry_date).slice(0, 10) >= today),
+      )
+      .map((b) => ({
+        id: String(b.id || b._local_id || b.batch_id),
+        batchNumber: String(b.batch_number || ''),
+        expiry: String(b.expiry_date || b.expiry || '').slice(0, 10),
+        maxQty: Number(b.quantity_remaining ?? b.qty ?? 0),
+        mrp: Number(b.sales_rate || b.mrp || 0),
+        salesRate: b.sales_rate != null ? Number(b.sales_rate) : undefined,
+        purchasePrice:
+          b.purchase_price != null && Number(b.purchase_price) > 0
+            ? Number(b.purchase_price)
+            : b.purchase_rate != null && Number(b.purchase_rate) > 0
+              ? Number(b.purchase_rate)
+              : null,
+        packSize: b.pack != null ? Number(b.pack) : undefined,
+        retailRate: b.retail_rate != null ? Number(b.retail_rate) : null,
+        wholesaleRate: b.wholesale_rate != null ? Number(b.wholesale_rate) : null,
+        wholesale: b.wholesale != null ? Number(b.wholesale) : null,
+      }))
+      .sort((a, b) => a.expiry.localeCompare(b.expiry));
+  }
+
+  async function fetchSellableBatches(medicineId: string, cached?: SellableBatchOption[]) {
+    if (cached && cached.length > 0) return cached;
+    const details = await read('/inventory/medicines/' + medicineId);
+    return normalizeBatchRows(details?.batches || details?.medicine_batches || []);
+  }
+
   function barcode(value: string) {
+    if (
+      scanner ||
+      clear ||
+      shelf ||
+      pnlOpen ||
+      priceDrawerOpen ||
+      stockDrawerOpen ||
+      !!modeSwitchPrompt ||
+      !!batchPicker ||
+      document.querySelector('[aria-modal="true"]')
+    )
+      return;
     return job.run(async () => {
       const line = await read('/trade/scan', { code: value });
-      if ((cart.items.find((i) => i.batchId === line.batch_id)?.qty || 0) >= Number(line.quantity_remaining))
-        throw Error('Insufficient batch stock.');
-      cart.addItem(toLine(line, line, 1));
+      const batches = await fetchSellableBatches(line.id).catch(() => []);
+      const scannedBatchId = String(line.batch_id);
+      const inScanned = cart.items.find((i) => i.batchId === scannedBatchId)?.qty || 0;
+      if (inScanned < Number(line.quantity_remaining)) {
+        cart.addItem({ ...toLine(line, line, 1), lineId: randomUUID(), batches });
+        setSelectedLineKey(scannedBatchId);
+        return;
+      }
+      const nextBatch = batches.find((b) => (cart.items.find((i) => i.batchId === b.id)?.qty || 0) < b.maxQty);
+      if (!nextBatch) throw Error('Insufficient batch stock.');
+      cart.addItem({
+        ...toLine(line, { ...line, ...nextBatch, id: nextBatch.id, batch_number: nextBatch.batchNumber, expiry_date: nextBatch.expiry, quantity_remaining: nextBatch.maxQty }, 1),
+        lineId: randomUUID(),
+        batches,
+      });
+      setSelectedLineKey(nextBatch.id);
     });
   }
   const add = (r: SearchResult) =>
     job.run(async () => {
       if (!r.bestBatchId || r.totalStock < 1) throw Error('No sellable stock available.');
-      const details = r.bestBatch ? undefined : await read('/inventory/medicines/' + r.product.id);
-      const b =
-        r.bestBatch ||
-        resolveBatchFromMedicineDetail(details?.batches || details?.medicine_batches || [], r.bestBatchId);
-      if (!b) throw Error('No sellable batch');
-      const id = b.id || b._local_id || r.bestBatchId,
-        maxQty = Number(b.quantity_remaining),
-        p = r.product;
-      if ((cart.items.find((i) => i.batchId === id)?.qty || 0) >= maxQty)
-        throw Error('Only ' + maxQty + ' left in this batch.');
+      let sellable = r.batches?.length
+        ? normalizeBatchRows(r.batches as unknown as Row[])
+        : [];
+      if (!sellable.length && r.bestBatch) {
+        sellable = normalizeBatchRows([r.bestBatch as unknown as Row]);
+      }
+      if (!sellable.length) {
+        const details = await read('/inventory/medicines/' + r.product.id);
+        sellable = normalizeBatchRows(details?.batches || details?.medicine_batches || []);
+      }
+      if (!sellable.length) throw Error('No sellable batch');
+      const target = sellable.find((b) => (cart.items.find((i) => i.batchId === b.id)?.qty || 0) < b.maxQty);
+      const totalAvail = sellable.reduce((s, b) => s + b.maxQty, 0);
+      if (!target) {
+        throw Error(
+          `Only ${totalAvail} unit${totalAvail === 1 ? '' : 's'} available across ${sellable.length} batch${sellable.length === 1 ? '' : 'es'}.`,
+        );
+      }
+      const p = r.product;
       cart.addItem({
+        lineId: randomUUID(),
         product: {
           id: p.id,
           name: p.name,
@@ -452,19 +999,153 @@ function Sale({
           schedule: p.schedule_classification || '',
         },
         qty: 1,
-        maxQty,
-        batchId: id,
-        batchNumber: b.batch_number,
-        expiry: b.expiry_date,
-        mrp: Number(b.sales_rate || b.mrp),
+        maxQty: target.maxQty,
+        batchId: target.id,
+        batchNumber: target.batchNumber,
+        expiry: target.expiry,
+        packSize: target.packSize,
+        retailRate: target.retailRate,
+        wholesaleRate: target.wholesaleRate,
+        wholesalePrice: target.wholesale,
+        purchasePrice: target.purchasePrice,
+        mrp: Number(target.salesRate || target.mrp),
         discountPct: 0,
         gstRate: p.gst_rate,
+        batches: sellable,
       });
+      setSelectedLineKey(target.id);
     });
+
+  function changeLineQty(item: CartItem, targetQty: number) {
+    const key = item.cartKey ?? item.batchId;
+    if (!Number.isInteger(targetQty) || targetQty < 1) return;
+    setSelectedLineKey(key);
+    if (rx || targetQty <= item.maxQty) {
+      cart.updateQty(key, targetQty);
+      return;
+    }
+    return job.run(async () => {
+      const batches = await fetchSellableBatches(item.product.id, item.batches);
+      const overflowNeeded = targetQty - item.maxQty;
+      const otherInCart = (batchId: string) =>
+        useBill
+          .getState()
+          .items.filter((x) => (x.cartKey ?? x.batchId) !== key && x.batchId === batchId)
+          .reduce((s, x) => s + x.qty, 0);
+      const headroom = batches
+        .filter((b) => b.id !== item.batchId)
+        .map((b) => ({ ...b, maxQty: Math.max(0, b.maxQty - otherInCart(b.id)) }));
+      const totalPossible = item.maxQty + headroom.reduce((s, b) => s + b.maxQty, 0);
+      if (totalPossible < targetQty) {
+        throw Error(
+          `Only ${totalPossible} additional unit${totalPossible === 1 ? '' : 's'} available across eligible batches.`,
+        );
+      }
+      const { allocations } = allocateMedicineAcrossBatches({
+        batches: headroom,
+        requestedQty: overflowNeeded,
+        preferredBatchId: null,
+      });
+      const currentItems = [...useBill.getState().items];
+      const nextItems: CartItem[] = [];
+      for (const existing of currentItems) {
+        if ((existing.cartKey ?? existing.batchId) === key) {
+          nextItems.push({ ...existing, qty: existing.maxQty, batches });
+        } else {
+          nextItems.push(existing);
+        }
+      }
+      for (const alloc of allocations) {
+        const matchIdx = nextItems.findIndex((x) => x.batchId === alloc.id && x.product.id === item.product.id);
+        if (matchIdx >= 0) {
+          nextItems[matchIdx] = {
+            ...nextItems[matchIdx],
+            qty: nextItems[matchIdx].qty + alloc.qty,
+            batches,
+          };
+        } else {
+          nextItems.push({
+            lineId: randomUUID(),
+            product: item.product,
+            batchId: alloc.id,
+            batchNumber: alloc.batchNumber,
+            expiry: alloc.expiry,
+            qty: alloc.qty,
+            maxQty: batches.find((b) => b.id === alloc.id)?.maxQty || alloc.maxQty,
+            mrp: Number(alloc.salesRate || alloc.mrp),
+            discountPct: item.discountPct,
+            gstRate: item.gstRate,
+            batches,
+          });
+        }
+      }
+      cart.setItems(nextItems);
+    });
+  }
+
+  async function openBatchPicker(item: CartItem) {
+    captureFocus();
+    try {
+      const options = await fetchSellableBatches(item.product.id, item.batches);
+      setBatchPicker({ line: item, options });
+    } catch (e) {
+      notify(e instanceof Error ? e.message : 'Unable to load batches.', 'error');
+      restoreFocus();
+    }
+  }
+
+  function switchLineBatch(item: CartItem, nextBatch: SellableBatchOption, allOptions: SellableBatchOption[]) {
+    const key = item.cartKey ?? item.batchId;
+    const otherQtyOnTarget = useBill
+      .getState()
+      .items.filter((x) => (x.cartKey ?? x.batchId) !== key && x.batchId === nextBatch.id)
+      .reduce((s, x) => s + x.qty, 0);
+    const avail = Math.max(0, nextBatch.maxQty - otherQtyOnTarget);
+    if (avail < item.qty) {
+      notify(`Batch ${nextBatch.batchNumber} has only ${avail} unit${avail === 1 ? '' : 's'} free.`, 'error');
+      return;
+    }
+    const existingSameTarget = useBill
+      .getState()
+      .items.find((x) => (x.cartKey ?? x.batchId) !== key && x.batchId === nextBatch.id);
+    if (existingSameTarget) {
+      const merged = useBill
+        .getState()
+        .items.filter((x) => (x.cartKey ?? x.batchId) !== key)
+        .map((x) =>
+          (x.cartKey ?? x.batchId) === (existingSameTarget.cartKey ?? existingSameTarget.batchId)
+            ? { ...x, qty: x.qty + item.qty, batches: allOptions }
+            : x,
+        );
+      cart.setItems(merged);
+    } else {
+      cart.setItems(
+        useBill.getState().items.map((x) =>
+          (x.cartKey ?? x.batchId) === key
+            ? {
+                ...x,
+                batchId: nextBatch.id,
+                batchNumber: nextBatch.batchNumber,
+                expiry: nextBatch.expiry,
+                maxQty: nextBatch.maxQty,
+                mrp: Number(nextBatch.salesRate || nextBatch.mrp),
+                batches: allOptions,
+              }
+            : x,
+        ),
+      );
+    }
+    setSelectedLineKey(nextBatch.id);
+    setBatchPicker(null);
+    restoreFocus();
+  }
   const stockProblem =
     !rx &&
     rows.some(
-      (l) => rows.filter((x) => x.batch === l.batch).reduce((q, x) => q + x.quantity, 0) > l.available,
+      (l) =>
+        rows
+          .filter((x) => x.batch === l.batch)
+          .reduce((q, x) => q + (x.issuedQuantity ?? x.quantity), 0) > l.available,
     );
   const blocked = busyElsewhere
     ? 'Another bill is in payment. Return to Bill ' + (tabs.indexOf(ownerTab) + 1) + ' to finish.'
@@ -518,7 +1199,9 @@ function Sale({
         const payload = buildCreateSalePayload({
           visit_prescription_id: rx?.id,
           customer_id: cart.customerId,
-          discount: 0,
+          pricing_mode: billPricingMode,
+          ...(quote.allowLoss ? { allow_loss: true } : {}),
+          discount: canDiscount ? billDiscountRupees : 0,
           payment_mode: mode,
           ...(credit && received > 0 ? { received_mode: tender } : {}),
           payment_status: credit ? 'credit' : 'paid',
@@ -600,11 +1283,95 @@ function Sale({
         ? undefined
         : 'Sale confirmed',
     );
+  function requestModeSwitch(target: PricingMode, customerName?: string | null) {
+    if (target === billPricingMode && !modeSwitchPrompt) return;
+    if (!cart.items.length) {
+      setBillPricingMode(target);
+      return;
+    }
+    captureFocus();
+    setModeSwitchPrompt({ target, customerName });
+  }
+  function applyModeSwitch(overwriteManual: boolean) {
+    if (!modeSwitchPrompt) return;
+    const { target } = modeSwitchPrompt;
+    if (overwriteManual) {
+      cart.setItems(
+        cart.items.map((x) => ({
+          ...x,
+          customUnitPrice: null,
+          customRatePaise: null,
+        })),
+      );
+    }
+    setBillPricingMode(target);
+    quote.reset();
+    setModeSwitchPrompt(null);
+    restoreFocus();
+  }
+  function applyPnlLineEdit(
+    key: string,
+    patch: {
+      customUnitPrice: number | null;
+      customRatePaise: number | null;
+      discountPct: number;
+      freeQty: number;
+      unitType: BillingUnitType;
+    },
+  ) {
+    const targetItem = cart.items.find((x) => (x.cartKey ?? x.batchId) === key);
+    if (!targetItem) return;
+    const totalRequested = targetItem.qty + Math.max(0, patch.freeQty);
+    const avail = Math.max(
+      targetItem.maxQty,
+      Number(rows.find((r) => r.batch === targetItem.batchId)?.available || targetItem.maxQty),
+    );
+    if (!rx && totalRequested > avail) {
+      notify(
+        `Paid + free outgoing (${totalRequested}) exceeds available batch stock (${avail}).`,
+        'error',
+      );
+      return;
+    }
+    cart.setItems(
+      cart.items.map((x) =>
+        (x.cartKey ?? x.batchId) === key
+          ? {
+              ...x,
+              customUnitPrice: patch.customUnitPrice,
+              customRatePaise: patch.customRatePaise,
+              discountPct: patch.discountPct,
+              freeQty: patch.freeQty,
+              unitType: patch.unitType,
+            }
+          : x,
+      ),
+    );
+  }
+  const appliedCustomerDefaultRef = useRef<string | null>(null);
+  useEffect(() => {
+    const cust = customer.data;
+    if (!cust?.id || appliedCustomerDefaultRef.current === cust.id) return;
+    appliedCustomerDefaultRef.current = cust.id;
+    const defaultMode: PricingMode =
+      String(cust.pricing_mode || 'RETAIL').toUpperCase() === 'WHOLESALE' ? 'WHOLESALE' : 'RETAIL';
+    if (defaultMode !== billPricingMode && !restored?.totals_snapshot?.mode) {
+      if (!cart.items.length) setBillPricingMode(defaultMode);
+      else setModeSwitchPrompt({ target: defaultMode, customerName: cust.name });
+    }
+  }, [customer.data?.id]);
   const hits = term === search ? customers.data || [] : [];
   function chooseCustomer(r: Row) {
-    cart.setCustomer(keyOf(r));
+    const id = keyOf(r);
+    appliedCustomerDefaultRef.current = id;
+    cart.setCustomer(id);
     find('');
     highlight(0);
+    const defaultMode: PricingMode =
+      String(r.pricing_mode || 'RETAIL').toUpperCase() === 'WHOLESALE' ? 'WHOLESALE' : 'RETAIL';
+    if (defaultMode !== billPricingMode) {
+      requestModeSwitch(defaultMode, r.name);
+    }
   }
   // A scanner can send Ctrl+Enter before the new quantity's quote arrives.
   // Discard that intent on any further edits, tab switch, error or delayed response.
@@ -631,17 +1398,55 @@ function Sale({
       void resume(parked.data[0]);
       return;
     }
-    if (pending || upi !== 'closed' || clear || scanner || document.querySelector('[aria-modal="true"]'))
+    if (
+      pending ||
+      upi !== 'closed' ||
+      clear ||
+      scanner ||
+      pnlOpen ||
+      priceDrawerOpen ||
+      stockDrawerOpen ||
+      !!modeSwitchPrompt ||
+      !!batchPicker ||
+      document.querySelector('[aria-modal="true"]')
+    )
       return;
-    if (!rx && ['F2', 'F4', 'F7', 'F8', 'F9'].includes(e.key)) {
+    if (!rx && ['F2', 'F4', 'F6', 'F7', 'F8', 'F9'].includes(e.key)) {
       e.preventDefault();
       if (e.repeat || job.pending) return;
       if (e.key === 'F2')
         document.querySelector<HTMLInputElement>('[data-testid="medicine-search"]')?.focus();
       if (e.key === 'F4') void park();
-      if (e.key === 'F7') showShelf(true);
+      if (e.key === 'F6' && canDiscount && items.length > 0) {
+        captureFocus();
+        if (!selectedLineKey && cart.items[0]) {
+          setSelectedLineKey(cart.items[0].cartKey ?? cart.items[0].batchId);
+        }
+        setPnlOpen(true);
+      }
+      if (e.key === 'F7') {
+        captureFocus();
+        if (items.length > 0 && canDiscount) {
+          if (!selectedLineKey && cart.items[0]) {
+            setSelectedLineKey(cart.items[0].cartKey ?? cart.items[0].batchId);
+          }
+          setPriceDrawerOpen(true);
+        } else {
+          showShelf(true);
+        }
+      }
       if (e.key === 'F8') cart.setPaymentMode('cash');
-      if (e.key === 'F9') cart.setPaymentMode('upi');
+      if (e.key === 'F9') {
+        if (canAdjustStock) {
+          captureFocus();
+          if (!selectedLineKey && cart.items[0]) {
+            setSelectedLineKey(cart.items[0].cartKey ?? cart.items[0].batchId);
+          }
+          setStockDrawerOpen(true);
+        } else {
+          cart.setPaymentMode('upi');
+        }
+      }
       return;
     }
     if (e.ctrlKey && e.key === 'Enter') {
@@ -959,7 +1764,12 @@ function Sale({
   );
   return (
     <View style={{ flex: 1, backgroundColor: c.background }}>
-      <Page>
+      <Page
+        scrollRef={scrollRef}
+        onScroll={(e) => {
+          scrollYRef.current = e.nativeEvent.contentOffset.y;
+        }}
+      >
         {draft.tooLarge && (
           <T>Park this larger bill before leaving. Device recovery covers up to 16 lines.</T>
         )}
@@ -1022,7 +1832,7 @@ function Sale({
                 <Act label="Return to pharmacy" kind="outline" onPress={() => router.back()} />
               </Panel>
             ) : (
-              <Line style={{ flexWrap: 'nowrap', alignItems: 'flex-start', gap: 5 }}>
+              <Line style={{ alignItems: 'center', gap: 5 }}>
                 <View style={grow}>
                   <MedicineSearch label="" key={seed} initial={code} sell onScan={barcode} onPick={add} />
                 </View>
@@ -1031,7 +1841,10 @@ function Sale({
                   label="Scan medicine barcode"
                   kind="outline"
                   only
-                  onPress={() => scan(true)}
+                  onPress={() => {
+                    captureFocus();
+                    scan(true);
+                  }}
                 />
               </Line>
             )}
@@ -1049,7 +1862,10 @@ function Sale({
                   label="Resume · F7"
                   disabled={!!items.length}
                   kind="outline"
-                  onPress={() => showShelf(true)}
+                  onPress={() => {
+                    captureFocus();
+                    showShelf(true);
+                  }}
                 />
                 <LostSale />
                 {Platform.OS === 'web' && (
@@ -1061,7 +1877,9 @@ function Sale({
                   />
                 )}
                 <T muted size={11}>
-                  F2 search · F8 cash · F9 UPI
+                  {canAdjustStock
+                    ? 'F2 search · F6 P&L · F7 price · F8 cash · F9 stock'
+                    : 'F2 search · F6 P&L · F8 cash · F9 UPI'}
                 </T>
               </Line>
             )}
@@ -1075,7 +1893,75 @@ function Sale({
                 }}
               >
                 <Col style={{ ...grow, gap: 2 }}>
-                  <T bold>Current bill</T>
+                  <Line style={{ gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                    <T bold>Current bill</T>
+                    {!rx && (
+                      <Line style={{ gap: 4 }}>
+                        <Act
+                          compact
+                          kind={billPricingMode === 'RETAIL' ? 'solid' : 'outline'}
+                          label="Retail"
+                          onPress={() => requestModeSwitch('RETAIL')}
+                        />
+                        <Act
+                          compact
+                          kind={billPricingMode === 'WHOLESALE' ? 'solid' : 'outline'}
+                          label="Wholesale"
+                          onPress={() => requestModeSwitch('WHOLESALE')}
+                        />
+                      </Line>
+                    )}
+                    {!rx && canDiscount && items.length > 0 && (
+                      <Act
+                        compact
+                        kind="outline"
+                        label="P&L · F6"
+                        onPress={() => {
+                          captureFocus();
+                          if (!selectedLineKey && cart.items[0]) {
+                            setSelectedLineKey(cart.items[0].cartKey ?? cart.items[0].batchId);
+                          }
+                          setPnlOpen(true);
+                        }}
+                      />
+                    )}
+                    {!rx && canDiscount && items.length > 0 && (
+                      <Act
+                        compact
+                        kind="outline"
+                        label="Price · F7"
+                        onPress={() => {
+                          captureFocus();
+                          if (!selectedLineKey && cart.items[0]) {
+                            setSelectedLineKey(cart.items[0].cartKey ?? cart.items[0].batchId);
+                          }
+                          setPriceDrawerOpen(true);
+                        }}
+                      />
+                    )}
+                    {!rx && canAdjustStock && (
+                      <Act
+                        compact
+                        kind="outline"
+                        label="Stock · F9"
+                        onPress={() => {
+                          captureFocus();
+                          if (!selectedLineKey && cart.items[0]) {
+                            setSelectedLineKey(cart.items[0].cartKey ?? cart.items[0].batchId);
+                          }
+                          setStockDrawerOpen(true);
+                        }}
+                      />
+                    )}
+                    {!rx && !!restored?.totals_snapshot?.rateFlaggedAt && (
+                      <Badge tone="warning">Batch rates updated</Badge>
+                    )}
+                    {!rx && billDraft.status === 'saving' && <Badge tone="primary">Saving…</Badge>}
+                    {!rx && billDraft.status === 'saved' && <Badge tone="success">Saved</Badge>}
+                    {!rx && billDraft.status === 'error' && (
+                      <Act compact kind="danger" label="Retry save" onPress={billDraft.retry} />
+                    )}
+                  </Line>
                   <T size={12} muted>
                     {items.length ? cart.getItemCount() + ' items' : 'Nothing added yet'}
                   </T>
@@ -1096,7 +1982,16 @@ function Sale({
                   />
                 )}
                 {!!items.length && (
-                  <Act label="Clear bill" icon={Trash2} kind="quiet" compact onPress={() => arm(true)} />
+                  <Act
+                    label="Clear bill"
+                    icon={Trash2}
+                    kind="quiet"
+                    compact
+                    onPress={() => {
+                      captureFocus();
+                      arm(true);
+                    }}
+                  />
                 )}
               </Line>
               {cart.items.length === 0 ? (
@@ -1121,15 +2016,20 @@ function Sale({
                   </T>
                 </Col>
               ) : (
-                cart.items.map((i, k) => (
+                cart.items.map((i, k) => {
+                  const rowKey = i.cartKey ?? i.batchId;
+                  const rowSelected = selectedLineKey === rowKey;
+                  return (
                   <Line
-                    key={i.cartKey ?? i.batchId}
+                    key={rowKey}
                     style={{
                       paddingHorizontal: 14,
                       paddingBottom: 12,
                       paddingVertical: 9,
                       borderTopWidth: 1,
                       borderColor: c.border,
+                      borderLeftWidth: rowSelected ? 3 : 0,
+                      borderLeftColor: rowSelected ? c.primary : 'transparent',
                     }}
                   >
                     <Col style={{ ...grow, minWidth: 130, gap: 3 }}>
@@ -1144,27 +2044,35 @@ function Sale({
                                   compact
                                   label="1 strip"
                                   kind="soft"
-                                  disabled={i.maxQty < p.strip_size}
-                                  onPress={() => cart.updateQty(i.batchId, p.strip_size)}
+                                  onPress={() => void changeLineQty(i, p.strip_size)}
                                 />
                               )}
                               {[p.strip_size, ...(p.box_strips > 1 ? [p.strip_size * p.box_strips] : [])].map(
-                                (size, k) => (
+                                (size, idx) => (
                                   <Act
                                     compact
                                     key={size}
-                                    label={'+ ' + (k ? 'box' : 'strip') + ' (' + size + ')'}
+                                    label={'+ ' + (idx ? 'box' : 'strip') + ' (' + size + ')'}
                                     kind="outline"
-                                    disabled={i.qty + size > i.maxQty}
-                                    onPress={() => cart.updateQty(i.batchId, i.qty + size)}
+                                    onPress={() => void changeLineQty(i, i.qty + size)}
                                   />
                                 ),
                               )}
                             </Line>
                           ))}
-                      <T size={11} muted>
-                        {i.batchNumber} · {i.expiry} · {i.gstRate}% GST
-                      </T>
+                      <Line style={{ gap: 6, alignItems: 'center' }}>
+                        <T size={11} muted>
+                          {i.batchNumber} · {i.expiry} · {i.gstRate}% GST
+                        </T>
+                        {!rx && (
+                          <Act
+                            compact
+                            kind="quiet"
+                            label="Switch batch"
+                            onPress={() => void openBatchPicker(i)}
+                          />
+                        )}
+                      </Line>
                       <T size={12}>
                         MRP {money(rows[k] ? rows[k].list / 100 / i.qty : i.mrp)} each ·{' '}
                         {rx ? i.maxQty : (rows[k]?.available ?? i.maxQty)} available
@@ -1176,22 +2084,67 @@ function Sale({
                             {rows[k].blocked ? ' · Below cost' : ''}
                             {rows[k].wholesale ? ' · ' + money(rows[k].wholesale / 100) + ' / strip' : ''}
                           </T>
+                          <Line style={{ gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                            {!!i.freeQty && <Badge tone="primary">+{i.freeQty} free</Badge>}
+                            {!!i.discountPct && <Badge>-{i.discountPct}%</Badge>}
+                            {i.customUnitPrice != null && (
+                              <Badge tone="primary">Rate {money(i.customUnitPrice)}</Badge>
+                            )}
+                            {canDiscount && rows[k].costAvailable === false && (
+                              <Badge>Cost unavailable</Badge>
+                            )}
+                            {canDiscount &&
+                              rows[k].costAvailable !== false &&
+                              rows[k].profit != null &&
+                              rows[k].profit < 0 && (
+                                <Badge tone="danger">
+                                  Loss {money(Math.round(Math.abs(rows[k].profit) / Math.max(1, i.qty)) / 100)}
+                                  /unit · Loss {money(Math.abs(rows[k].profit) / 100)}
+                                </Badge>
+                              )}
+                            {canDiscount &&
+                              rows[k].costAvailable !== false &&
+                              rows[k].belowFloor &&
+                              !(rows[k].profit != null && rows[k].profit < 0) && (
+                                <Badge tone="warning">
+                                  Below floor {money((rows[k].belowFloorPaise || 0) / 100)}
+                                </Badge>
+                              )}
+                            {canDiscount && rows[k].costAvailable !== false && rows[k].profit === 0 && (
+                              <Badge>Break-even</Badge>
+                            )}
+                          </Line>
                           {canDiscount && rows[k].profit != null && (
                             <T size={12}>
                               {rows[k].estimated ? 'Estimated' : 'FIFO'} cost {money(rows[k].cost / 100)} ·
-                              Profit {money(rows[k].profit / 100)} · {rows[k].margin}%
+                              Profit {money(rows[k].profit / 100)} ·{' '}
+                              {rows[k].margin != null ? rows[k].margin + '%' : 'Margin unavailable'}
                             </T>
                           )}
-                          {!!rows[k].wholesale &&
-                            (rows[k].override ||
-                              rows[k].automatic > Math.round((i.qty * rows[k].wholesale) / rows[k].pack)) && (
+                          <Line style={{ gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                            {!!rows[k].wholesale &&
+                              (rows[k].override ||
+                                rows[k].automatic > Math.round((i.qty * rows[k].wholesale) / rows[k].pack)) && (
+                                <Act
+                                  kind="quiet"
+                                  compact
+                                  label={rows[k].override ? 'Use automatic price' : 'Request wholesale'}
+                                  onPress={() => quote.switchRate(i.batchId)}
+                                />
+                              )}
+                            {canDiscount && (
                               <Act
                                 kind="quiet"
                                 compact
-                                label={rows[k].override ? 'Use automatic price' : 'Request wholesale'}
-                                onPress={() => quote.switchRate(i.batchId)}
+                                label="P&L"
+                                onPress={() => {
+                                  captureFocus();
+                                  setSelectedLineKey(rowKey);
+                                  setPnlOpen(true);
+                                }}
                               />
                             )}
+                          </Line>
                         </>
                       )}
                     </Col>
@@ -1202,20 +2155,22 @@ function Sale({
                         label="Decrease"
                         icon={Minus}
                         kind="outline"
-                        onPress={() =>
-                          i.qty === 1
-                            ? cart.removeItem(i.cartKey ?? i.batchId)
-                            : cart.updateQty(i.cartKey ?? i.batchId, i.qty - 1)
-                        }
+                        onPress={() => {
+                          setSelectedLineKey(rowKey);
+                          if (i.qty === 1) cart.removeItem(rowKey);
+                          else cart.updateQty(rowKey, i.qty - 1);
+                        }}
                       />
                       <Field
                         label=""
                         style={{ width: 58 }}
                         number
                         value={String(i.qty)}
-                        onChange={(v) =>
-                          cart.updateQty(i.cartKey ?? i.batchId, Math.max(1, Math.floor(Number(v) || 1)))
-                        }
+                        onFocus={() => setSelectedLineKey(rowKey)}
+                        onChange={(v) => {
+                          const parsedQty = Math.floor(Number(v) || 0);
+                          if (parsedQty >= 1) void changeLineQty(i, parsedQty);
+                        }}
                       />
                       <Act
                         compact
@@ -1223,7 +2178,7 @@ function Sale({
                         label="Increase"
                         icon={Plus}
                         kind="outline"
-                        onPress={() => cart.updateQty(i.cartKey ?? i.batchId, i.qty + 1)}
+                        onPress={() => void changeLineQty(i, i.qty + 1)}
                       />
                     </Line>
                     <T bold>{rows[k] ? money(rows[k].total / 100) : '…'}</T>
@@ -1233,10 +2188,11 @@ function Sale({
                       only
                       compact
                       kind="quiet"
-                      onPress={() => cart.removeItem(i.cartKey ?? i.batchId)}
+                      onPress={() => cart.removeItem(rowKey)}
                     />
                   </Line>
-                ))
+                  );
+                })
               )}
             </Panel>
           </Col>
@@ -1312,16 +2268,46 @@ function Sale({
                 </T>
               </Line>
             )}
-            {canDiscount && rows.length > 0 && rows.every((l) => l.cost != null) && (
-              <T size={12}>
-                Gross profit {money(rows.reduce((s, l) => s + l.profit, 0) / 100)} ·{' '}
-                {round(
-                  (rows.reduce((s, l) => s + l.profit, 0) * 100) / (rows.reduce((s, l) => s + l.net, 0) || 1),
-                )}
-                % margin
-              </T>
-            )}
-            {canDiscount && (!rows.some((l) => l.wholesale) || !!discount) && (
+            {canDiscount && rows.length > 0 && (() => {
+              const allUnavail = rows.every((l) => l.costAvailable === false);
+              if (allUnavail) {
+                return (
+                  <T size={12} muted>
+                    Cost unavailable · {rows.length} line{rows.length === 1 ? '' : 's'}
+                  </T>
+                );
+              }
+              const profitSum =
+                quote.summary?.billProfitPaise ?? rows.reduce((s, l) => s + (l.profit || 0), 0);
+              const netSum = rows.reduce((s, l) => s + (l.net || 0), 0);
+              const allCosted =
+                quote.summary?.allCosted ??
+                rows.every((l) => l.costAvailable !== false && l.cost != null);
+              const lossCount =
+                quote.summary?.lossLineCount ??
+                rows.filter((l) => l.costAvailable !== false && l.profit != null && l.profit < 0).length;
+              const belowFloorCount =
+                quote.summary?.belowFloorCount ?? rows.filter((l) => l.belowFloor).length;
+              const unavailCount =
+                quote.summary?.costUnavailableCount ??
+                rows.filter((l) => l.costAvailable === false).length;
+              return (
+                <Line style={{ gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                  <T size={12}>
+                    Bill profit {money(profitSum / 100)}
+                    {allCosted && netSum > 0 ? ' · ' + round((profitSum * 100) / netSum) + '% margin' : ''}
+                  </T>
+                  {lossCount > 0 && (
+                    <Badge tone="danger">
+                      {lossCount} loss-making {lossCount === 1 ? 'line' : 'lines'}
+                    </Badge>
+                  )}
+                  {belowFloorCount > 0 && <Badge tone="warning">{belowFloorCount} below floor</Badge>}
+                  {unavailCount > 0 && <Badge>{unavailCount} cost unavailable</Badge>}
+                </Line>
+              );
+            })()}
+            {canDiscount && (
               <Line>
                 <T muted>Discount</T>
                 <Act
@@ -1491,10 +2477,72 @@ function Sale({
             )}
           </Panel>
         </View>
-        <Dialog title="Clear current bill?" open={clear} close={() => arm(false)}>
+        <Dialog
+          title="Clear current bill?"
+          open={clear}
+          close={() => {
+            arm(false);
+            restoreFocus();
+          }}
+        >
           <Act label="Clear all items" kind="danger" onPress={reset} />
         </Dialog>
-        <Dialog title="Parked bills" open={shelf} close={() => showShelf(false)}>
+        <Dialog
+          title={batchPicker ? `Choose batch · ${batchPicker.line.product.name}` : 'Choose batch'}
+          open={!!batchPicker}
+          close={() => {
+            setBatchPicker(null);
+            restoreFocus();
+          }}
+        >
+          {batchPicker && (
+            <Col style={{ gap: 8 }}>
+              <T size={12} muted>
+                Select a batch for {batchPicker.line.qty} unit{batchPicker.line.qty === 1 ? '' : 's'} (FEFO
+                ordered earliest expiry first).
+              </T>
+              {batchPicker.options.map((opt) => {
+                const current = opt.id === batchPicker.line.batchId;
+                return (
+                  <Panel
+                    key={opt.id}
+                    style={{
+                      padding: 12,
+                      borderColor: current ? c.primary : c.border,
+                      backgroundColor: current ? c.primaryLight : c.surface,
+                    }}
+                  >
+                    <Line style={{ justifyContent: 'space-between' }}>
+                      <Col style={{ ...grow, gap: 2 }}>
+                        <T bold>
+                          {opt.batchNumber} {current ? '· Current' : ''}
+                        </T>
+                        <T size={12} muted>
+                          Exp {opt.expiry} · {opt.maxQty} available · MRP {money(opt.mrp)}
+                        </T>
+                      </Col>
+                      <Act
+                        compact
+                        kind={current ? 'solid' : 'outline'}
+                        label={current ? 'Selected' : 'Use batch'}
+                        disabled={current}
+                        onPress={() => switchLineBatch(batchPicker.line, opt, batchPicker.options)}
+                      />
+                    </Line>
+                  </Panel>
+                );
+              })}
+            </Col>
+          )}
+        </Dialog>
+        <Dialog
+          title="Parked bills"
+          open={shelf}
+          close={() => {
+            showShelf(false);
+            restoreFocus();
+          }}
+        >
           <Problem error={job.error || parked.error} />
           {parked.data?.map((r) => (
             <Act
@@ -1506,16 +2554,129 @@ function Sale({
           ))}
           {parked.data?.length === 0 && <T>No parked bills</T>}
         </Dialog>
-        <Dialog title="Scan barcode" open={scanner} close={() => scan(false)}>
+        <Dialog
+          title="Scan barcode"
+          open={scanner}
+          close={() => {
+            scan(false);
+            restoreFocus();
+          }}
+        >
           {scanner && (
             <Scanner
               onScan={(data) => {
                 scan(false);
+                restoreFocus();
                 void barcode(data);
               }}
             />
           )}
         </Dialog>
+        <ProfitLossDialog
+          open={pnlOpen}
+          close={() => {
+            setPnlOpen(false);
+            restoreFocus();
+          }}
+          items={cart.items}
+          quoteRows={rows}
+          selectedKey={selectedLineKey}
+          onSelectKey={setSelectedLineKey}
+          billDiscountRupees={canDiscount ? billDiscountRupees : 0}
+          pricingMode={billPricingMode}
+          hasBlockedLoss={rows.some((l) => l.blocked)}
+          needsLossApproval={quote.needsLossApproval}
+          onApproveLoss={() => {
+            setPnlOpen(false);
+            quote.openLossApproval();
+          }}
+          onApplyLine={applyPnlLineEdit}
+        />
+        <PricingModeSwitchDialog
+          open={!!modeSwitchPrompt}
+          close={() => {
+            setModeSwitchPrompt(null);
+            restoreFocus();
+          }}
+          currentMode={billPricingMode}
+          targetMode={modeSwitchPrompt?.target || 'RETAIL'}
+          customerName={modeSwitchPrompt?.customerName}
+          items={cart.items}
+          onConfirm={applyModeSwitch}
+        />
+        <BatchPriceDrawer
+          open={priceDrawerOpen}
+          close={() => {
+            setPriceDrawerOpen(false);
+            restoreFocus();
+          }}
+          draftId={tab}
+          item={
+            cart.items.find((x) => (x.cartKey ?? x.batchId) === selectedLineKey) ||
+            cart.items[0] ||
+            null
+          }
+          pricingMode={billPricingMode}
+          onApplyThisBillOnly={(key, unitPrice) => {
+            cart.setItems(
+              cart.items.map((x) =>
+                (x.cartKey ?? x.batchId) === key
+                  ? { ...x, customUnitPrice: unitPrice, customRatePaise: null }
+                  : x,
+              ),
+            );
+            notify('Applied override to this bill only.');
+          }}
+          onSavedBatchRates={({
+            key,
+            batchId,
+            updateCurrentLine,
+            retailUnitPrice,
+            wholesaleUnitPrice,
+            packSize,
+            flaggedCount,
+          }) => {
+            cart.setItems(
+              cart.items.map((x) => {
+                if (x.batchId !== batchId) return x;
+                const isTarget = (x.cartKey ?? x.batchId) === key;
+                const nextRate =
+                  billPricingMode === 'WHOLESALE'
+                    ? (wholesaleUnitPrice ?? retailUnitPrice)
+                    : retailUnitPrice;
+                return {
+                  ...x,
+                  packSize,
+                  retailRate: retailUnitPrice != null ? retailUnitPrice * packSize : x.retailRate,
+                  wholesaleRate:
+                    wholesaleUnitPrice != null ? wholesaleUnitPrice * packSize : x.wholesaleRate,
+                  ...(isTarget && updateCurrentLine && nextRate != null
+                    ? { customUnitPrice: Number(nextRate.toFixed(2)), customRatePaise: null }
+                    : {}),
+                };
+              }),
+            );
+            notify(
+              flaggedCount > 0
+                ? `Saved batch rates (${flaggedCount} other open draft${flaggedCount === 1 ? '' : 's'} flagged).`
+                : 'Saved batch rates.',
+            );
+          }}
+        />
+        <StockAdjustDrawer
+          open={stockDrawerOpen}
+          close={() => {
+            setStockDrawerOpen(false);
+            restoreFocus();
+          }}
+          items={cart.items}
+          selectedKey={selectedLineKey}
+          onAdjusted={({ batchId, newQty }) => {
+            cart.setItems(
+              cart.items.map((x) => (x.batchId === batchId ? { ...x, maxQty: newQty } : x)),
+            );
+          }}
+        />
         <UpiPaymentSheet
           state={upi}
           shopName={name}

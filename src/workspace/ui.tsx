@@ -254,10 +254,21 @@ export function Page({
   actions,
   children,
   style,
-}: { title?: string; subtitle?: string; actions?: ReactNode } & Box) {
+  scrollRef,
+  onScroll,
+}: {
+  title?: string;
+  subtitle?: string;
+  actions?: ReactNode;
+  scrollRef?: React.RefObject<ScrollView | null>;
+  onScroll?: (e: { nativeEvent: { contentOffset: { y: number } } }) => void;
+} & Box) {
   const { phone, c } = useSpace();
   return (
     <ScrollView
+      ref={scrollRef}
+      onScroll={onScroll}
+      scrollEventThrottle={120}
       style={{ flex: 1, backgroundColor: c.background }}
       keyboardShouldPersistTaps="handled"
       contentContainerStyle={{ padding: phone ? 12 : 20, paddingBottom: 36, flexGrow: 1 }}

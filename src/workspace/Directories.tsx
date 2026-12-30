@@ -48,6 +48,7 @@ const specs: Record<string, Spec[]> = {
     ['phone', 'Phone *'],
     ['email', 'Email'],
     ['credit_limit', 'Credit limit (₹)', 'number'],
+    ['pricing_mode', 'Default pricing', '', ['RETAIL', 'WHOLESALE']],
   ],
   suppliers: [
     ['name', 'Company name *'],
@@ -133,6 +134,7 @@ export function Directory({ kind }: { kind: keyof typeof names }) {
             payload.credit_limit = Number(payload.credit_limit || 0);
             if (!Number.isFinite(payload.credit_limit) || payload.credit_limit < 0)
               throw Error('Enter a valid credit limit.');
+            if (!payload.pricing_mode) payload.pricing_mode = 'RETAIL';
           }
         }
         await api.post('/' + kind, payload);
@@ -146,7 +148,13 @@ export function Directory({ kind }: { kind: keyof typeof names }) {
   const openNew = () => {
     if (sales || purchases) return go(sales ? '/billing/new' : '/purchases/new');
     job.clear();
-    set(expense ? { category: 'misc', expense_date: day(), payment_mode: 'cash' } : {});
+    set(
+      expense
+        ? { category: 'misc', expense_date: day(), payment_mode: 'cash' }
+        : customer
+          ? { pricing_mode: 'RETAIL' }
+          : {},
+    );
     show(true);
   };
   const print = (id: string) => job.run(async () => printBill(await read('/sales/' + id)));
@@ -221,7 +229,7 @@ export function Directory({ kind }: { kind: keyof typeof names }) {
           ? [
               ['Name', (r) => r.name, 1.25],
               ['Phone', (r) => r.phone],
-              ['Email', (r) => r.email, 1.2],
+              ['Pricing', (r) => (r.pricing_mode === 'WHOLESALE' ? 'Wholesale' : 'Retail')],
               ['Credit limit', (r) => formatInr(r.credit_limit)],
               ['Due balance', (r) => formatInr(r.outstanding_balance ?? r.credit_balance)],
             ]

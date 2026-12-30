@@ -13,6 +13,7 @@ export interface Customer {
   address: string;
   /** Mapped from API `doctor_name` (DB has no GST field) */
   doctorName: string;
+  pricingMode: 'RETAIL' | 'WHOLESALE';
   outstandingBalance: number;
   lastPurchaseDate?: string;
   importanceScore?: number;
@@ -54,6 +55,7 @@ export interface CreateCustomerBody {
   email?: string | null;
   doctor_name?: string | null;
   address?: string | null;
+  pricing_mode?: 'RETAIL' | 'WHOLESALE';
 }
 
 export type UpdateCustomerBody = Partial<CreateCustomerBody>;
@@ -110,6 +112,7 @@ export function normalizeCustomer(raw: Record<string, unknown>): Customer {
     email: raw.email != null ? String(raw.email) : '',
     address: raw.address != null ? String(raw.address) : '',
     doctorName: String(raw.doctor_name ?? raw.doctorName ?? ''),
+    pricingMode: String(raw.pricing_mode ?? raw.pricingMode ?? 'RETAIL').toUpperCase() === 'WHOLESALE' ? 'WHOLESALE' : 'RETAIL',
     outstandingBalance: outstanding,
     lastPurchaseDate:
       raw.last_purchase_date != null

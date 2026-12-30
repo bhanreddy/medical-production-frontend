@@ -59,6 +59,8 @@ export interface CreateSaleBody {
   idempotency_key?: string;
   customer_id?: string | null;
   visit_prescription_id?:string;
+  pricing_mode?: 'RETAIL' | 'WHOLESALE';
+  allow_loss?: boolean;
   discount: number;
   payment_mode: 'cash' | 'upi' | 'card' | 'credit';
   payment_status: 'paid' | 'partial' | 'credit';
@@ -67,6 +69,12 @@ export interface CreateSaleBody {
     visit_prescription_line_id?:string;
     prescription_item_id?:string;
     expected_revision?:number;
+    line_id?: string;
+    pricing_mode?: 'RETAIL' | 'WHOLESALE';
+    unit_type?: 'BASE' | 'STRIP' | 'BOX';
+    unit_price?: number;
+    strip_rate_paise?: number;
+    free_quantity?: number;
     medicine_id: string;
     batch_id: string;
     quantity: number;
@@ -140,6 +148,12 @@ export function buildCreateSalePayload(body: CreateSaleBody): CreateSaleBody {
     subtotal += saleLinePaise(item);
     return {
       ...(body.visit_prescription_id?{visit_prescription_line_id:item.visit_prescription_line_id,prescription_item_id:item.prescription_item_id,expected_revision:item.expected_revision}:{}),
+      ...(item.line_id ? { line_id: item.line_id } : {}),
+      ...(item.pricing_mode ? { pricing_mode: item.pricing_mode } : {}),
+      ...(item.unit_type ? { unit_type: item.unit_type } : {}),
+      ...(item.unit_price != null ? { unit_price: item.unit_price } : {}),
+      ...(item.strip_rate_paise != null ? { strip_rate_paise: item.strip_rate_paise } : {}),
+      ...(item.free_quantity ? { free_quantity: item.free_quantity } : {}),
       medicine_id: String(item.medicine_id),
       batch_id: String(item.batch_id),
       quantity: qty,
