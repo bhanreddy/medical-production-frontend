@@ -85,8 +85,9 @@ export function WorkHome() {
 }
 export function Desk() {
   const { desk } = useLocalSearchParams<{ desk: string }>();
-  const w = useWork().active!;
-  if (!desks[desk]) return null;
+  const w = useWork().active;
+  // An outgoing staff screen can still render after the owner workspace takes over.
+  if (!w || !desks[desk]) return null;
   return (
     <Page key={desk} title={desks[desk][0]} subtitle={w.name + ' · ' + w.branch}>
       {desk === 'overview' ? (

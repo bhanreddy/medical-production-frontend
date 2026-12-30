@@ -1,3 +1,4 @@
+import { BatchDesk, ProfitReport } from './BatchDesk';
 import { useShopAction } from '@/workspace/work/context';
 import { Pressable } from 'react-native';
 import { useState, useMemo } from 'react';
@@ -48,6 +49,7 @@ import {
   type Row,
 } from './data';
 export function Inventory() {
+  const [desk,manage]=useState(''), supervisor=useShopAction('medical.approve');
   const { focus } = useLocalSearchParams<{ focus: string }>(),
     [q, set] = useState(''),
     [view, toggle] = useState('Active'),
@@ -101,6 +103,8 @@ export function Inventory() {
             value={q}
             onChange={set}
           />
+          {supervisor && <Act label="Receive strips" onPress={()=>manage('new')}/>}
+          {supervisor && <Act kind="outline" label="Batch profit" onPress={()=>manage('profit')}/>}
           {owner && <Act label="Add batch (F6)" onPress={() => show(true)} />}
         </Line>
       }
@@ -125,7 +129,7 @@ export function Inventory() {
         )}
       </Line>
       <Line>
-        {metrics.map(([label, value], i) => (
+        {metrics.slice(0,supervisor?4:3).map(([label, value], i) => (
           <Panel
             key={label}
             style={{
@@ -165,7 +169,7 @@ export function Inventory() {
                 ),
                 2.5,
               ],
-              ['Batch', (r) => r.batch],
+              ['Batch', (r) => supervisor?<Act compact kind="soft" label={'Manage · '+r.batch} onPress={()=>manage(r.id)}/>:r.batch],
               ['Expiry', (r) => date(r.expiry)],
               ['In stock', (r) => r.qty, 0.75],
               [
@@ -220,7 +224,8 @@ export function Inventory() {
         <Act label="Expiry & recalls" kind="outline" onPress={() => go('/inventory/expiry-recall')} />
         <Act label="Reorder" kind="outline" onPress={() => go('/inventory/reorder')} />
       </Line>}
-      {add && <AddStock close={() => show(false)} />}
+      {desk==='profit'?<ProfitReport close={()=>manage('')}/>:!!desk&&<BatchDesk id={desk} close={()=>manage('')}/>}
+      {add && <AddStock close={() => show(false)} strips={supervisor?()=>{show(false);manage('new')}:undefined} />}
       <Dialog title="Dispose batch" open={!!target} close={() => pick(null)}>
         <T bold>
           {target?.name} · {target?.batch} · {target?.qty} units
@@ -251,9 +256,8 @@ const stockFields: Spec[] = [
   ['quantity', 'Quantity', 'number'],
   ['purchase_price', 'Cost', 'number'],
   ['mrp', 'MRP', 'number'],
-  ['sales_rate', 'Selling price', 'number'],
 ];
-function AddStock({ close }: { close: () => void }) {
+function AddStock({ close,strips }: { close: () => void; strips?:()=>void }) {
   const [product, pick] = useState<Row | null>(null),
     [fresh, create] = useState(false),
     [v, set] = useState<Row>({ category: 'tablet', gst_rate: '12' }),
@@ -263,7 +267,6 @@ function AddStock({ close }: { close: () => void }) {
       async () => {
         const cost = Number(v.purchase_price),
           mrp = Number(v.mrp),
-          sell = Number(v.sales_rate || v.mrp),
           qty = Number(v.quantity);
         if (
           !v.batch_number ||
@@ -271,9 +274,9 @@ function AddStock({ close }: { close: () => void }) {
           v.expiry_date < day() ||
           !Number.isInteger(qty) ||
           qty < 1 ||
-          !(cost > 0 && sell >= cost && mrp >= sell)
+          !(cost > 0 && mrp >= cost)
         )
-          throw Error('Enter a valid unexpired batch, positive quantity and cost ≤ selling price ≤ MRP.');
+          throw Error('Enter a valid unexpired batch, positive quantity and cost ≤ MRP.');
         let p = product;
         if (!p && fresh) {
           if (!v.name?.trim() || !v.manufacturer?.trim()) throw Error('Name and manufacturer are required.');
@@ -320,6 +323,7 @@ function AddStock({ close }: { close: () => void }) {
       close={close}
       footer={<Act label="Save & add stock" onPress={commit} busy={job.pending} />}
     >
+      {strips && !product && !fresh && <Act kind="outline" label="Receive strips with wholesale pricing" onPress={strips}/>}
       {product ? (
         <Act label={product.name + ' ×'} kind="soft" onPress={() => pick(null)} />
       ) : (
@@ -346,21 +350,8 @@ function AddStock({ close }: { close: () => void }) {
           />
         </>
       )}
-      <Fields
-        columns={2}
-        spec={stockFields}
-        values={{ ...v, sales_rate: v.sales_rate ?? v.mrp }}
-        set={(values) => {
-          if (values.mrp !== v.mrp && (v.sales_rate == null || v.sales_rate === v.mrp))
-            values.sales_rate = values.mrp;
-          set(values);
-        }}
-      />
-      {v.sales_rate && Number(v.sales_rate) !== Number(v.mrp) ? (
-        <T muted size={12}>
-          The selling price is used for validation only. This batch will be saved at MRP.
-        </T>
-      ) : null}
+      <T muted size={12}>Enter quantity, cost and MRP in individual units. New batches use MRP until you set a wholesale markup.</T>
+      <Fields columns={2} spec={stockFields} values={v} set={set} />
       <Problem error={job.error} />
     </Dialog>
   );

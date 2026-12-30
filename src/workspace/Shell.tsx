@@ -54,6 +54,7 @@ import { human } from './owner/model';
 import { AccessBoundary, useWork } from './work/context';
 import { desks, permits, staffHome } from './work/policy';
 import { Account } from './Account';
+import { PrivacyLinks } from './PrivacyLinks';
 const sections: Groups = [
   [
     '',
@@ -90,6 +91,15 @@ const sections: Groups = [
   [
     'Operations',
     [
+      ['Schedule H1 register','/schedule-h1',BookOpen],
+      ['Stock transfers','/inventory/moves',ClipboardList],
+      ['Cold chain','/inventory/cold',ClipboardList],
+      ['Handoff retention','/inventory/retention',ClipboardList],
+      ['Refills and pickup','/inventory/handoffs',ClipboardList],
+      ['Product catalogue','/inventory/catalogue',BookOpen],
+      ['Expiry recovery','/inventory/recovery',ClipboardList],
+      ['Stocktakes','/inventory/stocktakes',ClipboardList],
+      ['Cashier shifts','/cashier-shifts',Wallet],
       ['Expiry & recalls', '/inventory/expiry-recall', CalendarClock],
       ['Reorder', '/inventory/reorder', PackageSearch],
       ['Inventory intelligence', '/inventory/command-center', LineChart],
@@ -251,7 +261,7 @@ function Workspace({ admin, owner, clinic }: { admin?: boolean; owner?: boolean;
   const profile = useGet('/clinics/me', undefined, storeView && ok('/inventory'));
   const shop = place?.name || (clinic ? profile.data?.name || view.name : workspace);
   const alerts = useQuery({
-    queryKey: ['clinic-header-alerts'],
+    queryKey: ['clinic-header-alerts',place?.branch_id,view.id],
     queryFn: InventoryAlertService.getCounts,
     enabled: storeView && ok('/inventory'),
     staleTime: 30000,
@@ -263,6 +273,7 @@ function Workspace({ admin, owner, clinic }: { admin?: boolean; owner?: boolean;
       ['Reorder queue', counts?.shortbook || 0, '/shortbook'],
     ];
   if (!ok('/shortbook')) alertRows.pop();
+  if(ok('/inventory/cold')&&counts?.cold) alertRows.push(['Cold-chain holds',counts.cold,'/inventory/cold']);
   const total = alertRows.reduce((a, r) => a + r[1], 0);
   const matches = items
     .filter(([name, p]) =>
@@ -333,6 +344,7 @@ function Workspace({ admin, owner, clinic }: { admin?: boolean; owner?: boolean;
       return;
     if (!/^F\d+$/.test(e.key)) return;
     if (
+      (path === '/billing/new' && ['F2', 'F4', 'F7', 'F8', 'F9'].includes(e.key)) ||
       (path === '/purchases/new' && ['F4', 'F6', 'F12'].includes(e.key)) ||
       (path === '/inventory' && e.key === 'F6')
     )
@@ -622,6 +634,7 @@ function Workspace({ admin, owner, clinic }: { admin?: boolean; owner?: boolean;
         bleed={dialog === 'Nexsyrus ID'}
         headerIcon={dialog === 'Nexsyrus ID' ? <IdCard size={21} color={c.primary} /> : undefined}
         headerAction={dialog === 'Nexsyrus ID' ? <ThemeSwitch /> : null}
+        footer={dialog === 'Nexsyrus ID' ? <PrivacyLinks /> : undefined}
         popover={dialog === 'Notifications'}
         open={!!dialog && dialog !== 'menu'}
         close={dismiss}

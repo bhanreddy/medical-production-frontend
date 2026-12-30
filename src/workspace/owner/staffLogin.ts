@@ -17,6 +17,26 @@ function checkPassword(password?: string, confirmation?: string) {
   if (password !== confirmation) throw Error('Passwords do not match.');
 }
 
+// The legacy API accepts employee writes but discards credentials. It also lacks
+// /auth/access, which staff need in order to open their workplace after sign-in.
+export async function saveStaffChange(
+  access: Row | undefined,
+  data: Row,
+  send: (body: Row) => Promise<Row>,
+) {
+  const creating = data.invite_auth_user !== undefined;
+  const credentials = data.password !== undefined || data.login_email !== undefined;
+  if ((creating || credentials) && !Array.isArray(access?.workplaces)) {
+    throw Error('Cannot verify staff login support. Check your connection and API version. Nothing was saved.');
+  }
+  const result = await send(data);
+  const confirmed = result.login_created === true || (!creating && result.login_updated === true);
+  if (credentials && (!result.user_id || !confirmed || result.login_setup_required)) {
+    throw Error('Staff details saved, but the server did not confirm the login. Check Employees before retrying.');
+  }
+  return result;
+}
+
 export function staffLoginFields(draft: Row, inviteIfEmailProvided = false) {
   const creating = draft.login_method === 'password';
   const inviting = (draft.login_method ?? 'invite') === 'invite';
@@ -98,7 +118,7 @@ export function staffLoginBody(
 
 export function editAccessFields(staff: Row, roles: string[], draft: Row, actorId?: string) {
   if (staff.status !== 'ACTIVE' || staff.account_role === 'SUPER_ADMIN') return [];
-  const linked = !!staff.user_id;
+  const linked = !!staff.user_id && !staff.login_setup_required;
   const owner = staff.account_role === 'OWNER';
   const protectedOwner = owner && (staff.user_id === actorId || staff.created_by === staff.user_id);
   const login = (r: Row) => !owner && !!r.edit_login;
@@ -183,7 +203,7 @@ export function editStaffBody(staff: Row, data: Row) {
   if (edit_login && staff.account_role !== 'OWNER') {
     if (login_email && login_email.toLowerCase() !== staff.login_email?.toLowerCase())
       changes.login_email = login_email;
-    if (password || confirm_password || !staff.user_id) {
+    if (password || confirm_password || !staff.user_id || staff.login_setup_required) {
       checkPassword(password, confirm_password);
       changes.password = password;
     }

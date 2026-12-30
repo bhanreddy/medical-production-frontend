@@ -1,3 +1,4 @@
+import { ReviewLine, Sharing, Transcribe } from './DispensingDesk';
 import React, { useState } from 'react';
 import { randomUUID } from 'expo-crypto';
 import type { DocumentPickerAsset } from 'expo-document-picker';
@@ -121,7 +122,8 @@ export function VisitPharmacy() {
             </Line>
             <Line>
               <T>
-                {human(r.source)} · {human(r.state)}
+                {human(r.source)} · {human(r.state)} · Ward {r.ward} · Take home {r.home} · Clarifications{' '}
+                {r.questions}
                 {r.deadline ? ' · Last pickup ' + r.deadline : ''}
               </T>
               <Act
@@ -303,9 +305,16 @@ function RxDetail({ data: d }: { data: Row }) {
           </T>
         )}
       </Panel>
+      {d.customer && d.state === 'VERIFIED' && <Sharing path={path} d={d} />}
       {!d.customer && <CustomerLink data={d} />}
       {editing ? (
         <>
+          <Transcribe
+            path={path}
+            add={(name) =>
+              setLines([...lines.filter((l) => Object.values(l).some(Boolean)), { ...blankMedicine(), name }])
+            }
+          />
           <T bold>Enter all medicines, including unavailable items</T>
           <Field label="Prescriber on paper" value={author} onChange={setAuthor} />
           <Field label="Registration on paper" value={reg} onChange={setReg} />
@@ -346,6 +355,7 @@ function RxDetail({ data: d }: { data: Row }) {
         </>
       ) : d.state === 'VERIFIED' ? (
         <>
+          <T bold>{d.coverage}</T>
           {d.lines.map((l: Row) => (
             <Supply key={l.id} data={d} l={l} />
           ))}
@@ -382,8 +392,8 @@ function RxDetail({ data: d }: { data: Row }) {
             </Panel>
           ))}
           <T muted>
-            Unmatched medicines cannot be billed. Leave unclear instructions in draft until the doctor confirms
-            them.
+            Unmatched medicines cannot be billed. Leave unclear instructions in draft until the doctor
+            confirms them.
           </T>
           <Act
             label="Verify prescription"
@@ -399,6 +409,7 @@ function RxDetail({ data: d }: { data: Row }) {
   );
 }
 function Supply({ data: d, l }: { data: Row; l: Row }) {
+  const [address, setAddress] = useState('');
   const [amount, set] = useState(''),
     [batch, choose] = useState<Row>(),
     [reason, decline] = useState(''),
@@ -416,7 +427,8 @@ function Supply({ data: d, l }: { data: Row; l: Row }) {
         {l.product || 'Unmatched'} · {l.dispensed_quantity || 0} supplied · {l.remaining} remaining ·{' '}
         {l.hold ? 'Waiting for doctor review' : human(l.destination)}
       </T>
-      {!!l.remaining && !l.hold && !d.expired && (
+      <ReviewLine path={path} revision={d.revision} l={l} />
+      {!!l.remaining && !l.hold && !d.expired && !l.check?.blocked && (
         <>
           {!l.scale && (
             <>
@@ -446,6 +458,43 @@ function Supply({ data: d, l }: { data: Row; l: Row }) {
               {l.max} {l.sale_unit} eligible · {l.batches.length} available batches
             </T>
           )}
+          {l.destination === 'HOME' && !!l.max && !l.reservation && (
+            <>
+              <Line>
+                {l.batches.map((b: Row) => (
+                  <Act
+                    key={b.id}
+                    label={'Hold lot ' + b.batch_number}
+                    kind={batch?.id === b.id ? 'solid' : 'outline'}
+                    onPress={() => choose(b)}
+                  />
+                ))}
+              </Line>
+              {batch && (
+                <>
+                  <Field label="Pickup units" number value={amount} onChange={set} />
+                  <Act
+                    label="Reserve for pickup"
+                    busy={job.pending}
+                    disabled={Number(amount) > l.max || !amount}
+                    onPress={() =>
+                      job.run(
+                        () =>
+                          write(path + '/reserve', 'post', {
+                            revision: d.revision,
+                            line: l.id,
+                            batch: batch.id,
+                            quantity: Number(amount),
+                          }),
+                        'Pickup reserved',
+                      )
+                    }
+                  />
+                </>
+              )}
+            </>
+          )}
+          {l.reservation && <T bold>Reserved for pickup · {l.reservation.quantity} units</T>}
           {l.destination === 'WARD' && !!l.max && (
             <>
               {l.batches.map((b: Row) => (
@@ -465,6 +514,7 @@ function Supply({ data: d, l }: { data: Row; l: Row }) {
               ))}
               {batch && (
                 <>
+                  {l.h1 && <Field label="Prescriber address" value={address} onChange={setAddress} />}
                   <Field label={'Quantity to issue in ' + l.sale_unit} number value={amount} onChange={set} />
                   <Act
                     label="Issue to ward and charge stay"
@@ -474,6 +524,7 @@ function Supply({ data: d, l }: { data: Row; l: Row }) {
                         () =>
                           write(path + '/ward-issues', 'post', {
                             key,
+                            prescriber_address: address,
                             visit_prescription_line_id: l.id,
                             prescription_item_id: l.item_id,
                             expected_revision: d.revision,

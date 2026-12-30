@@ -10,6 +10,10 @@ export function SupplierOrders() {
   const workspace = useGet('/shortbook/workspace', undefined, open);
   const orders = useGet<Row[]>('/shortbook/order-drafts', undefined, open);
   const job = useJob();
+  const [rates, setRates] = useState<Record<string, string>>({});
+  const [orderId, dispatch] = useState(''),
+    [proof, setProof] = useState('');
+  const matches = useGet<Row[]>('/trade/matches', undefined, open);
   const candidates: Row[] = workspace.data?.candidates || [];
   const lines = candidates
     .filter((c) => selection[c.medicineId]?.quantity)
@@ -49,8 +53,15 @@ export function SupplierOrders() {
               return (
                 <Col key={id}>
                   <T bold>
-                    {c.medicineName} · Suggested {c.recommendedQuantity} · Incoming {c.incomingStock}
+                    {c.medicineName} · Suggested {c.recommendedQuantity} · Incoming {c.incomingStock} · Missed{' '}
+                    {c.lost} · Multiple {c.multiple}
                   </T>
+                  {c.quotes.map((q: Row) => (
+                    <T key={q.supplier_id} muted>
+                      {workspace.data?.suppliers.find((s: Row) => s.id === q.supplier_id)?.name} · ₹{q.price}{' '}
+                      · {q.fill === null ? 'No delivery history' : Math.round(q.fill * 100) + '% filled'}
+                    </T>
+                  ))}
                   <Line>
                     <Field
                       label="Order quantity"
@@ -80,9 +91,72 @@ export function SupplierOrders() {
               {['DRAFT', 'SENT', 'PARTIAL'].includes(order.status) && (
                 <>
                   <T muted>{order.body}</T>
+                  {JSON.parse(order.lines_json).map((l: Row) => (
+                    <T key={l.product_id}>
+                      {l.product_name} · {l.qty_ordered - l.qty_received} remaining ·{' '}
+                      {l.expected_rate != null ? '₹' + l.expected_rate : 'Rate pending'}
+                    </T>
+                  ))}
+                  {order.status === 'DRAFT' &&
+                    (orderId === order.id ? (
+                      <Line>
+                        {JSON.parse(order.lines_json).map((l: Row) => (
+                          <Field
+                            key={l.product_id}
+                            label={'Agreed unit rate · ' + l.product_name}
+                            number
+                            value={rates[l.product_id] ?? String(l.expected_rate ?? '')}
+                            onChange={(rate) => setRates({ ...rates, [l.product_id]: rate })}
+                          />
+                        ))}
+                        <Field label="Supplier dispatch reference" value={proof} onChange={setProof} />
+                        <Act
+                          label="Confirm sent"
+                          disabled={!proof.trim()}
+                          busy={job.pending}
+                          onPress={() =>
+                            job.run(
+                              () =>
+                                api.post('/trade/dispatch', {
+                                  order: order.id,
+                                  reference: proof,
+                                  rates: Object.fromEntries(
+                                    Object.entries(rates).map(([id, v]) => [id, Number(v)]),
+                                  ),
+                                }),
+                              'Dispatch recorded',
+                              () => dispatch(''),
+                            )
+                          }
+                        />
+                      </Line>
+                    ) : (
+                      <Act
+                        label="Record dispatch"
+                        kind="outline"
+                        onPress={() => {
+                          dispatch(order.id);
+                          setRates({});
+                          setProof('');
+                        }}
+                      />
+                    ))}
                   <Act label="Receive stock" onPress={() => go('/purchases/new?order=' + order.id)} />
                 </>
               )}
+            </Col>
+          ))}
+          <Problem error={matches.error} />
+          {matches.data?.map((m) => (
+            <Col key={m.id}>
+              <T bold>
+                {m.po_number} · {m.invoice_number} · {m.status}
+              </T>
+              <T>
+                Dispatch {m.reference || 'unrecorded'} · Payable ₹
+                {(Number(m.net_amount) - Number(m.paid_amount)).toFixed(2)} · {m.payment_status}
+              </T>
+              {!!m.reason && <T>Approved · {m.reason}</T>}
             </Col>
           ))}
         </>

@@ -5,10 +5,12 @@ import { Line, Field, T, Col, Problem, useSpace, grow } from './ui';
 import { money, useKeys } from './data';
 export function MedicineSearch({
   onPick,
+  onScan,
   label = 'Search medicines',
   initial = '',
   sell = false,
 }: {
+  onScan?: (code: string) => void;
   onPick: (item: SearchResult) => void;
   label?: string;
   initial?: string;
@@ -43,7 +45,14 @@ export function MedicineSearch({
           set(v);
           highlight(0);
         }}
-        onSubmitEditing={() => choose(index)}
+        onSubmitEditing={() => {
+          if (onScan && /^(\]d2|\]C1|\(01\)|\d{8,})/.test(q)) {
+            onScan(q);
+            set('');
+            return;
+          }
+          choose(index);
+        }}
         blurOnSubmit={false}
         placeholder={sell ? 'Search a medicine or scan its barcode' : 'Name, generic or barcode…'}
         autoFocus={sell && Platform.OS === 'web'}

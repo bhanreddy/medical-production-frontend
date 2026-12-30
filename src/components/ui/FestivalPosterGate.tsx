@@ -19,7 +19,7 @@ function resolveSuperAdminApiUrl(): string {
   const resolved = Platform.OS === 'web'
     ? primary.replace(/10\.0\.2\.2/g, '127.0.0.1').replace(/10\.0\.3\.2/g, '127.0.0.1')
     : primary;
-  return resolved || 'https://superadminbackend-8ulw.onrender.com';
+  return resolved;
 }
 
 const SUPERADMIN_API_URL = resolveSuperAdminApiUrl();

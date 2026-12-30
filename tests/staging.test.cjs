@@ -12,11 +12,19 @@ test('development and preview use separate environments and reject production ta
     assert.equal(build[profile].environment, profile);
     assert.equal(build[profile].env.EXPO_NO_DOTENV, '1');
     assert.equal(build[profile].env.EXPO_PUBLIC_MEDPOS_STAGE, '1');
-    assert.throws(() => checkStage(build[profile].env));
+    if (Object.keys(stage).some((key) => key in build[profile].env)) {
+      assert.doesNotThrow(() => checkStage(build[profile].env));
+    }
   }
   for (const key of Object.keys(stage)) {
     assert.throws(() => checkStage({ ...stage, [key]: build.production.env[key] }));
+    assert.throws(() => checkStage({ ...stage, [key]: undefined }));
   }
+  for (const url of [
+    'https://production-medical-backend-1.onrender.com/api',
+    'https://medical-pos-backend-50047153591.catalystappsail.in/api',
+    'https://nexmedapi.nexsyrus.com/api',
+  ]) assert.throws(() => checkStage({ ...stage, EXPO_PUBLIC_API_URL: url }));
   assert.doesNotThrow(() => checkStage(stage));
 });
 test('reject privileged and mismatched staging keys and cleartext remote URLs', () => {

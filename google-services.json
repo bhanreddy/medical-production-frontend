@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "646531993443",
+    "project_id": "nex-med",
+    "storage_bucket": "nex-med.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:646531993443:android:dcddfb3934fa10855e4d56",
+        "android_client_info": {
+          "package_name": "com.nexsyrus.nexmed"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCtR_xe-v1WexynZ4xFRGbvBVVXt04w1Lo"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

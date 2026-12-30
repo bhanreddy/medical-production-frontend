@@ -32,7 +32,7 @@ export function visitCart(data: Row, preferred: Record<string, string> = {}) {
           name: l.product + ' · ' + l.sale_unit,
           genericName: '',
           manufacturer: '',
-          schedule: '',
+          schedule: l.h1 ? 'SCHEDULE_H1' : '',
           prescriptionRequired: true,
         },
         allocation: {

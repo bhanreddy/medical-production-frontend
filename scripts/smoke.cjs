@@ -146,6 +146,19 @@ async function run() {
           },
         });
       if (request.method() !== 'GET') writes.push([p, request.postData()]);
+      if (ownerSuite && request.method() === 'POST' && ['/owner/employees', '/owner/hospitals/hospital/doctors'].includes(p)) {
+        const { password, invite_auth_user } = request.postDataJSON();
+        return route.fulfill({
+          headers: { 'access-control-allow-origin': '*' },
+          json: { data: { user_id: 'new-user', login_created: !!password, invitation: { sent: !!invite_auth_user } } },
+        });
+      }
+      if (ownerSuite && request.method() === 'PUT' && p === '/owner/employees/staff') {
+        return route.fulfill({
+          headers: { 'access-control-allow-origin': '*' },
+          json: { data: { ...fixtures[p], login_updated: true, login_setup_required: false } },
+        });
+      }
       if (p === '/sales' && request.method() === 'POST' && failSale) {
         droppedKey = request.headers()['x-idempotency-key'];
         return route.abort('failed');

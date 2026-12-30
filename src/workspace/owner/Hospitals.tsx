@@ -10,7 +10,7 @@ import { Facts, Records, Section, Scope, active, options, type ScopeData } from 
 import { amount, days, employee, field, multi, numbers, toggle, repeated, select } from './model';
 import { address, email, hours, name, phone, zone } from './Organization';
 import { Expense } from './Finance';
-import { AddEmployee, StaffDetail, useRoleOptions } from './People';
+import { AddEmployee, StaffDetail, useRoleOptions, useStaffSave } from './People';
 import { additionalRoles, loginDetails, staffLoginBody, staffLoginFields } from './staffLogin';
 
 const config = [
@@ -166,6 +166,7 @@ function groupSchedules(schedules: Row[]): Row[] {
 
 function Doctors({ hospital, path }: { hospital: Row; path: string }) {
   const ownerId = useAuthStore((s) => s.user?.id);
+  const save = useStaffSave();
   const roles = useRoleOptions();
   const branch = select('branch_id', 'Branch', options(active(hospital.branches)));
   function editSchedule(r: Row, compact = false) {
@@ -240,6 +241,7 @@ function Doctors({ hospital, path }: { hospital: Row; path: string }) {
             duration,
           ]}
           body={(data) => staffLoginBody(data, ownerId)}
+          saveWith={save}
           message={(r) =>
             r.login_created
               ? 'Doctor added. Login created. Click Schedule on their row to set weekly consultation hours.'

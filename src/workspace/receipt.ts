@@ -20,6 +20,7 @@ const paymentModes: Record<string, string> = {
   CREDIT: 'Credit',
   MIXED: 'Split payment',
 };
+const printedValue=(i:Row)=>i.mrp_total_paise!=null?Number(i.mrp_total_paise)/100:Number(i.mrp??i.unit_price??0)*Number(i.quantity);
 function lineItem(item: Row, inclusive: boolean) {
   const quantity = Number(item.quantity);
   const price = Number(item.unit_price ?? item.mrp ?? item.price);
@@ -32,12 +33,13 @@ function lineItem(item: Row, inclusive: boolean) {
   return `<tr class="receipt-item-main">
   <td class="receipt-item-name">${escapeText(item.medicines?.name || item.medicine_name || 'Unknown product')}</td>
   <td class="receipt-number">${quantity}</td>
-  <td class="receipt-number">${amount(price)}</td>
+  <td class="receipt-number">${amount(total/quantity)}</td>
   <td class="receipt-number receipt-item-amount">${amount(total)}</td>
  </tr>
  <tr class="receipt-item-details"><td colspan="4"><div class="receipt-item-meta">
   ${batch ? `<span>Batch: <b>${escapeText(batch)}</b></span>` : ''}
   ${expiry ? `<span>Exp: <b>${date(String(expiry).slice(0, 10))}</b></span>` : ''}
+  <span>MRP for qty ₹${amount(printedValue(item))}</span>
   <span>GST: ${tax}%</span>
   ${pct > 0 ? `<span>Disc: ${pct}%</span>` : ''}
  </div></td></tr>`;
@@ -95,13 +97,14 @@ export function receiptHtml(sale: Row, shop: Row, customer: Row | null) {
  <div class="receipt-customer"><span>Customer</span><strong>${escapeText(name)}</strong>
  ${phone ? `<span class="receipt-customer-phone">${escapeText(phone)}</span>` : ''}</div></section>
  <table class="receipt-items"><colgroup><col class="receipt-col-item"><col class="receipt-col-qty"><col class="receipt-col-rate"><col class="receipt-col-amount"></colgroup>
- <thead><tr><th>Medicine</th><th class="receipt-number">Qty</th><th class="receipt-number">Rate</th><th class="receipt-number">Amount</th></tr></thead>
+ <thead><tr><th>Medicine</th><th class="receipt-number">Qty</th><th class="receipt-number">Sold at</th><th class="receipt-number">Amount</th></tr></thead>
  <tbody>${items.map((item) => lineItem(item, inclusive)).join('')}</tbody></table>
  <p class="receipt-item-count">${items.length} ${items.length === 1 ? 'item' : 'items'}<span>Total qty: ${Number(quantity.toFixed(3))}</span></p>
  <section class="receipt-totals"><dl class="receipt-summary">
  <div><dt>Subtotal</dt><dd>₹${amount(subtotal)}</dd></div>
  ${discount > 0 ? `<div><dt>Discount</dt><dd>-₹${amount(discount)}</dd></div>` : ''}
  <div><dt>${inclusive ? 'GST (included)' : 'GST'}</dt><dd>₹${amount(tax)}</dd></div></dl>
+ <div><strong>Total savings ₹${amount(Math.max(0,items.reduce((s,i)=>s+printedValue(i),0)-total))}</strong></div>
  <div class="receipt-grand-total"><span>Total</span><strong>₹${amount(total)}</strong></div>
  <dl class="receipt-payment">
  ${mode ? `<div><dt>Payment</dt><dd>${escapeText(paymentModes[mode] || mode)}</dd></div>` : ''}

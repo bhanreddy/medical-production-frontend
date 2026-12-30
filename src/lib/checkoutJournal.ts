@@ -1,6 +1,6 @@
 import * as SecureStore from 'expo-secure-store';
 
-// Store only a random request key. No patient, drug or payment data goes to disk.
+// Checkout slots hold random request keys. Separate draft slots hold anonymous line IDs and quantities.
 // Compare before writing so an older response cannot erase a newer checkout.
 let writing = Promise.resolve();
 export async function checkoutJournal(slot: string, expected?: string | null, next?: string | null) {

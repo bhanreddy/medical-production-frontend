@@ -94,11 +94,12 @@ export interface CreatePurchaseItemBody {
   purchase_price: number;
   mrp: number;
   gst_rate: number;
+  free_quantity?:number;pack_unit?:string;
   discount?: number;
 }
 
 export interface CreatePurchaseBody {
-  invoice_import?: {request_id:string;source_filename:string;source_sha256:string;source_format:'csv'};
+  invoice_import?: {request_id:string;source_filename:string;source_sha256:string;source_format:'csv'|'xlsx'|'pdf'|'image'};
   reorder_order_id?: string;
   reorder_receipt_id?: string;
   supplier_id?: string | null;
@@ -111,6 +112,7 @@ export interface CreatePurchaseBody {
 
 /** One line from the Record Purchase screen before mapping to API. */
 export interface PurchaseFormLineInput {
+  free?:number;discount?:number;pack?:string;
   medicineId: string;
   batchNumber: string;
   expiryDate: string;
@@ -181,7 +183,9 @@ export function buildCreatePurchaseBody(params: {
       purchase_price: pp,
       mrp,
       gst_rate: checkedGstRate(Number(line.gstRate)),
-      discount: 0,
+      discount: Number(line.discount||0),
+      ...(line.free!==undefined?{free_quantity:line.free}:{}),
+      ...(line.pack?{pack_unit:line.pack}:{}),
     };
   });
 

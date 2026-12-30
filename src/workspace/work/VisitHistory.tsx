@@ -1,3 +1,4 @@
+import { PrescriberInbox } from './DispensingDesk';
 import React, { useState } from 'react';
 import { randomUUID } from 'expo-crypto';
 import { Act, Field, Line, Panel, Problem, Status, T } from '../ui';
@@ -33,7 +34,12 @@ export function MedicineRows({ lines, set }: { lines: Row[]; set: (lines: Row[])
             <Line>
               <T bold>Medicine {i + 1}</T>
               {lines.length > 1 && (
-                <Act compact kind="quiet" label="Remove" onPress={() => set(lines.filter((_, n) => i !== n))} />
+                <Act
+                  compact
+                  kind="quiet"
+                  label="Remove"
+                  onPress={() => set(lines.filter((_, n) => i !== n))}
+                />
               )}
             </Line>
             <Field label="Medicine and strength" value={l.name} onChange={(v) => change('name', v)} />
@@ -99,6 +105,7 @@ function Orders({ path, data }: { path: string; data: Row }) {
   }
   return (
     <Section title="Prescribe medicines">
+      {data.linked && <PrescriberInbox key={path} path={path} />}
       {!data.linked ? (
         <T>Link a pharmacy in the hospital settings before sending orders.</T>
       ) : writing ? (

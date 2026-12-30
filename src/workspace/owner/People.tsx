@@ -1,3 +1,4 @@
+import { ApprovalPin } from './ApprovalPin';
 import React, { useState } from 'react';
 import { Plus } from 'lucide-react-native';
 import { useAuthStore } from '@/stores/authStore';
@@ -12,6 +13,7 @@ import {
   additionalRoles,
   editAccessFields,
   editStaffBody,
+  saveStaffChange,
   staffLoginBody,
   staffLoginFields,
 } from './staffLogin';
@@ -19,6 +21,11 @@ import {
 const employment = ['FULL_TIME', 'PART_TIME', 'CONTRACT', 'CONSULTANT', 'INTERN'];
 const statuses = ['ACTIVE', 'INACTIVE', 'RESIGNED'];
 const fullName = field('full_name', 'Full name', 'text', true, { min: 2 });
+export function useStaffSave() {
+  const access = useResource('/auth/access');
+  return (data: Row, send: (body: Row) => Promise<Row>) =>
+    saveStaffChange(access.error ? undefined : access.data, data, send);
+}
 const employmentDetails = [
   field('joining_date', 'Joining date', 'date'),
   select('employment_type', 'Employment type', employment),
@@ -56,6 +63,7 @@ function assignment(businesses: Row[], d: Row, rolesByType: Record<string, strin
 }
 export function AddEmployee({ businesses, initial = {} }: { businesses: Row[]; initial?: Row }) {
   const rolesByType = useRoleOptions();
+  const save = useStaffSave();
   const ownerId = useAuthStore((s) => s.user?.id);
   const doctor = (d: Row) =>
     businesses.find((b) => b.id === d.business_id)?.business_type === 'HOSPITAL' &&
@@ -79,6 +87,7 @@ export function AddEmployee({ businesses, initial = {} }: { businesses: Row[]; i
         ...employmentDetails,
       ]}
       body={(data) => staffLoginBody(data, ownerId)}
+      saveWith={save}
       message={(r) =>
         r.login_created
           ? 'Employee added. Login created.'
@@ -173,6 +182,7 @@ function Directory({ businesses, location, business }: ScopeData) {
 }
 export function StaffDetail({ id, businesses }: { id: string; businesses: Row[] }) {
   const rolesByType = useRoleOptions();
+  const save = useStaffSave();
   const catalogue = useResource('/owner/roles/catalogue');
   const path = '/owner/employees/' + id;
   const [tab, choose] = useState('Profile');
@@ -188,6 +198,9 @@ export function StaffDetail({ id, businesses }: { id: string; businesses: Row[] 
           <Tabs items={['Profile', 'Assignments', 'Access', 'History']} value={tab} onChange={choose} />
           {tab === 'Profile' && (
             <>
+              {r.login_setup_required && r.status === 'ACTIVE' && (
+                <T>Login incomplete. Open Edit employee and choose Create login with password.</T>
+              )}
               <Facts
                 row={r}
                 keys={[
@@ -228,6 +241,7 @@ export function StaffDetail({ id, businesses }: { id: string; businesses: Row[] 
                         : undefined
                   }
                   body={(data) => editStaffBody(r, data)}
+                  saveWith={save}
                   message={(out) =>
                     out.login_created
                       ? 'Employee updated. Login created.'
@@ -333,6 +347,9 @@ export function StaffDetail({ id, businesses }: { id: string; businesses: Row[] 
               <Facts row={r} keys={['email', 'primary_role', 'custom_permissions']} />
               {r.status === 'ACTIVE' && (
                 <Status query={preview}>
+                  {r.user_id && preview.data?.workplaces.some((w: Row) => w.permissions.includes('medical.approve')) && (
+                    <ApprovalPin user={r.user_id} />
+                  )}
                   {preview.data?.workplaces.map((w: Row) => (
                     <React.Fragment key={w.branch_id}>
                       <T bold>
@@ -370,7 +387,7 @@ export function StaffDetail({ id, businesses }: { id: string; businesses: Row[] 
               <Edit
                 label="Reset password"
                 danger
-                disabled={!r.login_email || !r.user_id}
+                disabled={!r.login_email || !r.user_id || r.login_setup_required}
                 path={path + '/password-reset'}
                 note={'Request a password reset for ' + r.full_name + ' at ' + r.login_email + '?'}
                 message={(out) =>

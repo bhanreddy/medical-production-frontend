@@ -20,6 +20,7 @@ Fill in the new file with development values. Keep an existing configured file i
 | `EXPO_PUBLIC_API_URL` | Backend base URL such as `http://localhost:5001/api`. Web defaults to the same origin under `/api`. Android emulator requests to localhost use `10.0.2.2`. Use a reachable host on a physical device. |
 | `EXPO_PUBLIC_SUPABASE_URL` | Supabase project URL for authentication and password recovery. |
 | `EXPO_PUBLIC_SUPABASE_ANON_KEY` | Public anon key for the same project. Keep privileged keys out of the client. |
+| `EXPO_PUBLIC_SUPERADMIN_API_URL` | SuperAdmin origin for festival posters. Omit it locally to disable posters. |
 
 Restart Metro when changing environment values. Start one target at a time.
 
@@ -45,6 +46,8 @@ Native dependencies include MMKV, camera, secure storage, local authentication a
 Use the matching API build and its full migration ledger. Verify that it exposes `/api/owner/*`, `/api/employee/*`, `POST /api/sales/recover` and `POST /api/owner/finance/reconcile`. Set `EXPO_PUBLIC_API_URL` to the API root ending in `/api`. Sign in through the existing authentication flow. The backend resolves the organization and checks permissions.
 
 - Owners can open **Owner workspace** in the POS sidebar or **Owner** on the phone dock. The overview is at `/owner`. On phones, **More** opens the full menu. **Medical POS** returns to the store.
+- For immediate sign-in, choose **Employees → Add employee → Login method → Create login with password**. **Invite by email** requires the employee to finish setup from the invitation.
+- If an existing employee shows **Login incomplete**, open **Edit employee → Create login with password**. Check the login email and enter a new password twice. This keeps the employee ID and branch assignments. The original password was never saved.
 - Use **Businesses & branches → Manage → Select** to save a default branch. Filters on individual screens change the current view. The signed-in POS clinic stays the same.
 - Link an active employee record to the user's account for self-service. Receptionists and hospital-only staff open **My day** at `/employee`. Linked medical staff can use **My workspace** or **My day** from the POS. Existing POS accounts without an employee profile retain their store routes.
 - Assignment choices follow the backend role allowlist in `src/domain/ownerTypes.ts`. Version `6584623` rejects `INVENTORY_CLERK` and `SUPERVISOR` as medical assignment roles, so the forms omit them.
@@ -83,9 +86,29 @@ Run `node scripts/fixtures.cjs` on the host and start fresh Metro and Android pr
 
 `npm run test:comparison` compares the original POS routes with an archived Vite checkout. Set `WEB_REFERENCE` to that checkout's path after installing its dependencies. The Owner and employee routes live only in this Expo app.
 
+## Android production
+
+Run these commands from the Expo frontend. The project is [@bhan_reddy/medical-pos-mobile](https://expo.dev/accounts/bhan_reddy/projects/medical-pos-mobile). Its Android package `com.nexsyrus.nexmed` matches the `nex-med` Firebase client in `google-services.json`. Android installs it separately from the older `com.medpos.app` package.
+
+```sh
+eas whoami
+eas project:info
+eas build --platform android --profile production
+```
+
+The production profile creates a signed Play Store AAB. To create a signed, directly installable APK with **live data**, run `eas build --platform android --profile production-apk`. Both profiles use the Expo-managed keystore and increment the remote Android version code. Change the user-facing version in `app.json` for a new release. Keep the signing key backed up securely.
+
+`npm ci` applies the [Reanimated 4.1.7 patch](patches/react-native-reanimated+4.1.7.patch). It links the Worklets library through Android Prefab for each architecture and build type. When upgrading Reanimated, check whether the upstream CMake configuration already uses Prefab and verify a fresh Android release build.
+
+Edit public release values in `build.production.env` in `eas.json`. The APK inherits them. EAS may report duplicate account variables for another application. Profile values take precedence. Both builds disable dotenv and check the effective endpoints, public key and staging flag before installing dependencies. Keep private keys, signing passwords and service account files out of this configuration.
+
+The mobile and web clients use `https://nexmedapi.nexsyrus.com/api`. Check that `GET /api/auth/access` returns 401 without a session and a workplace list with a valid session. A 404 indicates an incompatible API. Older Catalyst builds accepted employee details while ignoring passwords. Rebuild the mobile app after changing its API URL.
+
+The build commands do not submit a release. The optional submission profile targets a Google Play internal draft and requires separate Play credentials. The Firebase Android client file cannot authorize a submission.
+
 ## Release checks
 
-Set separate public API, Supabase URL and public key values in the EAS development and preview environments. These profiles disable dotenv loading. The pre-install check rejects missing settings, known production hosts and privileged keys. For a local staging export, set the same three variables and `EXPO_PUBLIC_MEDPOS_STAGE=1`, then run `node scripts/check-stage.cjs` and `npm run build:web`. A Vercel preview also runs the check automatically. Keep the API and Auth projects paired.
+Before a staging build, set `EXPO_PUBLIC_API_URL`, `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_ANON_KEY` in the corresponding `build.development.env` or `build.preview.env` in `eas.json`. Both profiles fail until independent staging values are supplied. The pre-install check rejects missing settings, known production hosts and privileged keys. For a local staging export, set the same three variables and `EXPO_PUBLIC_MEDPOS_STAGE=1`, then run `node scripts/check-stage.cjs` and `npm run build:web`. A Vercel preview also runs the check automatically. Keep the API and Auth projects paired.
 
 For an ARM64 Android debug build use a disposable copy with the Android SDK and JDK installed. Run `npx expo prebuild --platform android --no-install` followed by `npm run android:qa`. Start Metro with the same staging variables and install the resulting debug APK on the test emulator. The build command leaves connected devices alone.
 

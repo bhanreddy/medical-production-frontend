@@ -22,6 +22,7 @@ import {
 import { router, Redirect, useLocalSearchParams } from 'expo-router';
 import { useGlassPreferences } from '@/components/glass/LiquidGlass';
 import { Interaction } from './Interaction';
+import { PrivacyLinks } from './PrivacyLinks';
 import { LoginInput } from '@/components/ui/LoginInput';
 import { sendPasswordReset } from '@/lib/passwordRecovery';
 import { useAuthStore } from '@/stores/authStore';
@@ -397,6 +398,7 @@ export function Login() {
           </T>
         </Pressable>
       </Line>
+      <PrivacyLinks />
     </AccessFrame>
   );
 }
@@ -457,6 +459,7 @@ export function Register({ simple = false, cancel }: { simple?: boolean; cancel?
           </>
         )}
         <Act kind="quiet" label="Back to sign in" onPress={login} />
+        <PrivacyLinks />
       </AccessFrame>
     );
   const fieldsFor = (items: Spec[]) =>
@@ -563,6 +566,7 @@ export function Register({ simple = false, cancel }: { simple?: boolean; cancel?
               </>
             )}
           </Reveal>
+          <PrivacyLinks />
         </Panel>
       </Col>
     </ScrollView>

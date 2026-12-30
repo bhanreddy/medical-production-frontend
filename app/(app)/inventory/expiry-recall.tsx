@@ -103,6 +103,7 @@ export default function Recall() {
   const stock = useGet('/inventory/expiry-risk', { days: 365 }, risk),
     recalls = useGet<Row[]>('/inventory/recalls', undefined, !risk);
   const base = '/inventory/recalls/' + keyOf(target);
+  const details=useGet(base,undefined,action==='Recall trace');
   const sales = useGet(base + '/trace/sales', undefined, action === 'Recall trace'),
     rx = useGet<Row[]>(base + '/trace/prescriptions', undefined, action === 'Recall trace');
   const list: Row[] = (stock.data?.items || []).filter(
@@ -120,8 +121,8 @@ export default function Recall() {
       async () => {
         if (action === 'Activate recall') await api.post(base + '/activate');
         else {
-          if (!v.productId || !v.recallReference || !v.reason)
-            throw Error('Select a product and provide a reference and reason.');
+          if (!v.productId || !v.recallReference || !v.reason || !v.batchNumber?.trim())
+            throw Error('Select a product and provide a batch number, reference and reason.');
           const { name, ...payload } = v;
           await api.post('/inventory/recalls', { ...payload, batchNumber: v.batchNumber || null });
         }
@@ -222,7 +223,7 @@ export default function Recall() {
             columns={[
               ['Reference', (r) => r.recall_reference],
               ['Product', (r) => r.product_name],
-              ['Batch', (r) => r.batch_number],
+              ['Batch', (r) => r.batch_number || 'All batches'],
               ['Severity', (r) => r.severity],
               ['Reason', (r) => r.reason],
               ['Status', (r) => r.status],
@@ -245,7 +246,49 @@ export default function Recall() {
       <Dialog title={action} open={!!action} close={() => choose('')}>
         {action === 'Recall trace' ? (
           <Status query={sales}>
+            <T bold>
+              {target.product_name} · {target.batch_number || 'All batches'}
+            </T>
             <Problem error={rx.error} />
+            <Problem error={details.error} />
+            <Problem error={job.error} />
+            {details.data?.tasks?.map((task: Row) => (
+              <Panel key={task.id}>
+                <T bold>Quarantine · {task.expected_units} units expected</T>
+                {task.status === 'COMPLETED' ? (
+                  <T>
+                    {task.quarantined_units} isolated · Difference {task.discrepancy_units} · {task.notes}
+                  </T>
+                ) : (
+                  <>
+                    <Fields
+                      spec={[
+                        [task.id, 'Units isolated', 'number'],
+                        [task.id + 'note', 'Quarantine notes'],
+                      ]}
+                      values={v}
+                      set={fields}
+                    />
+                    <Act
+                      label="Confirm quarantine"
+                      busy={job.pending}
+                      disabled={!/^\d+$/.test(v[task.id] ?? '')}
+                      onPress={() =>
+                        job.run(
+                          () =>
+                            api.post('/inventory/recalls/tasks/' + task.id + '/complete', {
+                              quarantinedUnits: Number(v[task.id]),
+                              notes: v[task.id + 'note'],
+                            }),
+                          'Quarantine recorded',
+                        )
+                      }
+                    />
+                  </>
+                )}
+              </Panel>
+            ))}
+
             <Stats
               items={[
                 ['Affected invoices', sales.data?.totalInvoicesCount],
@@ -269,7 +312,8 @@ export default function Recall() {
           <>
             {action === 'Activate recall' ? (
               <T>
-                Activate recall {target.recall_reference} for {target.product_name}?
+                Activate recall {target.recall_reference} for {target.product_name} ·{' '}
+                {target.batch_number || 'All batches'} across the organization?
               </T>
             ) : (
               <>

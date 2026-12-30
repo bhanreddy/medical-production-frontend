@@ -8,9 +8,12 @@ const { routes, validate, expoRoutes } = require('../scripts/parity.cjs');
 const { med } = require('../scripts/fixtures.cjs');
 
 function load(file, deps = {}, scope = {}) {
-  const source = fs.readFileSync(path.join(__dirname, '../src', file + '.ts'), 'utf8');
+  const filename = file.endsWith('.tsx') ? file : file + '.ts';
+  const source = fs.readFileSync(path.join(__dirname, '../src', filename), 'utf8');
   const code = ts.transpileModule(source, {
+    fileName: filename,
     compilerOptions: {
+      jsx: ts.JsxEmit.React,
       target: ts.ScriptTarget.ES2022,
       module: ts.ModuleKind.CommonJS,
       esModuleInterop: true,
@@ -28,6 +31,32 @@ function load(file, deps = {}, scope = {}) {
   );
   return exports;
 }
+
+test('the outgoing store report disappears when the owner workspace clears the staff branch', () => {
+  const workspace = { active: { name: 'Lotus Pharmacy', branch: 'Central' } };
+  const { Desk } = load('workspace/work/Work.tsx', {
+    react: require('react'),
+    'expo-router': { useLocalSearchParams: () => ({ desk: 'overview' }) },
+    './context': { useWork: () => workspace },
+    './policy': load('workspace/work/policy'),
+    '../ui': { Page: 'Page' },
+    '../owner/Display': {},
+    '../owner/Forms': {},
+    '../owner/model': {},
+    '../owner/api': {},
+    '../owner/navigation': {},
+    './Facilities': {},
+    './PatientDesk': {},
+    './Jobs': {},
+    './DoctorDashboard': {},
+    '../data': {},
+  });
+
+  assert.equal(Desk().props.subtitle, 'Lotus Pharmacy · Central');
+  workspace.active = undefined;
+  assert.equal(Desk(), null);
+});
+
 const { buildCreateSalePayload, invoiceTotals } = load('api/sales', { './client': {} });
 const { parseScannedBill, buildCreatePurchaseBody, normalizeExpiryDateForApi } = load('api/purchases', {
   './client': {},

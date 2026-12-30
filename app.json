@@ -2,6 +2,7 @@
   "expo": {
     "name": "MedPOS",
     "slug": "medical-pos-mobile",
+    "owner": "bhan_reddy",
     "version": "1.0.0",
     "orientation": "default",
     "icon": "./assets/icon.png",
@@ -9,11 +10,6 @@
     "newArchEnabled": true,
     "jsEngine": "hermes",
     "scheme": "medical-pos",
-    "splash": {
-      "image": "./assets/splash-icon.png",
-      "resizeMode": "contain",
-      "backgroundColor": "#0066CC"
-    },
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.medpos.app",
@@ -22,23 +18,47 @@
       }
     },
     "android": {
+      "package": "com.nexsyrus.nexmed",
+      "googleServicesFile": "./google-services.json",
+      "allowBackup": false,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#0066CC"
       },
       "edgeToEdgeEnabled": true,
-      "package": "com.medpos.app",
       "permissions": [
         "android.permission.CAMERA",
-        "android.permission.RECORD_AUDIO",
         "android.permission.USE_BIOMETRIC",
         "android.permission.USE_FINGERPRINT"
+      ],
+      "blockedPermissions": [
+        "android.permission.RECORD_AUDIO",
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE"
       ]
     },
     "web": {
       "favicon": "./assets/favicon.png"
     },
     "plugins": [
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "enableMinifyInReleaseBuilds": true,
+            "extraProguardRules": "-keep @interface expo.modules.kotlin.records.Field { *; }"
+          }
+        }
+      ],
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-icon.png",
+          "resizeMode": "contain",
+          "backgroundColor": "#0066CC"
+        }
+      ],
       "expo-router",
       "expo-font",
       [
@@ -47,7 +67,8 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "Camera access is needed for barcode scanning and bill capture."
+          "cameraPermission": "Camera access is needed for barcode scanning and bill capture.",
+          "recordAudioAndroid": false
         }
       ],
       [
@@ -59,6 +80,7 @@
       [
         "expo-image-picker",
         {
+          "microphonePermission": false,
           "photosPermission": "Allow MedPOS to access photos for bill scanning."
         }
       ]

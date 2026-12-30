@@ -19,7 +19,7 @@ function load(filename, dependencies = {}) {
 const datesMod = load('dates');
 const model = load('owner/model', { '../dates': datesMod });
 const { formatTime12, splitTime12, toTime24 } = datesMod;
-const { staffLoginFields, staffLoginBody, additionalRoles, editAccessFields, editStaffBody } = load(
+const { staffLoginFields, staffLoginBody, additionalRoles, editAccessFields, editStaffBody, saveStaffChange } = load(
   'owner/staffLogin',
   { './model': model },
 );
@@ -38,6 +38,42 @@ const {
 
   localDateTime,
 } = model;
+
+test('staff credentials never go to a server without workplace access support', async () => {
+  const access = { workplaces: [] };
+  const create = { invite_auth_user: false, password: 'test password' };
+  const edit = { password: 'another password' };
+  const send = assert.fail;
+  await assert.rejects(saveStaffChange(undefined, create, send), /Nothing was saved/);
+  await assert.rejects(saveStaffChange({}, edit, send), /Nothing was saved/);
+  await assert.rejects(saveStaffChange(undefined, { invite_auth_user: true }, send), /Nothing was saved/);
+  const legacy = async () => ({ user_id: 'placeholder' });
+  await assert.rejects(saveStaffChange(access, create, legacy), /did not confirm/);
+  await assert.rejects(saveStaffChange(access, edit, legacy), /did not confirm/);
+  await assert.rejects(saveStaffChange(access, create, async () => ({ login_created: true })), /did not confirm/);
+  await assert.rejects(saveStaffChange(access, edit, async () => ({
+    user_id: 'placeholder', login_updated: true, login_setup_required: true,
+  })), /did not confirm/);
+  const created = { user_id: 'real', login_created: true };
+  assert.equal(await saveStaffChange(access, create, async () => created), created);
+  const updated = { user_id: 'real', login_updated: true };
+  assert.equal(await saveStaffChange(access, edit, async () => updated), updated);
+  assert.deepEqual(await saveStaffChange(undefined, { full_name: 'Profile' }, async (body) => body), { full_name: 'Profile' });
+});
+
+test('a placeholder account requires a first password even with an existing user ID', () => {
+  const staff = {
+    status: 'ACTIVE', primary_role: 'CASHIER', account_role: 'CASHIER',
+    user_id: 'placeholder', login_email: 'cashier@example.invalid', login_setup_required: true,
+  };
+  const draft = { ...staff, edit_login: true };
+  const fields = editAccessFields(staff, ['CASHIER'], draft);
+  assert.equal(fields.find((f) => f.key === 'edit_login').label, 'Create login with password');
+  assert.throws(() => payload(fields, draft), /New password.*Required/);
+  const password = ' first password ';
+  const body = payload(fields, { ...draft, password, confirm_password: password });
+  assert.deepEqual(editStaffBody(staff, body), { password });
+});
 
 test('employee edits preserve the login and roles unless explicitly changed', () => {
   const staff = {

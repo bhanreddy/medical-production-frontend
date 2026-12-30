@@ -1,3 +1,4 @@
+import {TradeReport} from './TradeReport';
 import React, { useState } from 'react';
 
 import { FileBarChart } from 'lucide-react-native';
@@ -35,8 +36,8 @@ export function Reports() {
   const [category, set] = useState('Business');
   return (
     <Page title="Owner reports" subtitle="Preview records and export the selected report">
-      <Tabs items={Object.keys(reports)} value={category} onChange={set} />
-      <Catalog key={category} category={category} />
+      <Tabs items={[...Object.keys(reports),'Pharmacy actions']} value={category} onChange={set} />
+      {category==='Pharmacy actions'?<TradeReport/>:<Catalog key={category} category={category} />}
     </Page>
   );
 }

@@ -15,17 +15,4 @@ const build = (task) =>
     env,
     stdio: 'inherit',
   });
-// Reanimated 4.1 looks in CMake's compatibility directory. Some Gradle builds
-// publish libworklets.so only in Prefab. Use the current variant's own output.
-build(':react-native-worklets:prefabDebugPackage');
-const inter = path.join(root, 'node_modules/react-native-worklets/android/build/intermediates');
-const output = path.join(inter, 'cmake/debug/obj/arm64-v8a/libworklets.so');
-const prefab = path.join(
-  inter,
-  'prefab_package/debug/prefab/modules/worklets/libs/android.arm64-v8a/libworklets.so',
-);
-if (!fs.existsSync(output)) {
-  fs.mkdirSync(path.dirname(output), { recursive: true });
-  fs.symlinkSync(path.relative(path.dirname(output), fs.realpathSync(prefab)), output);
-}
 build(':app:assembleDebug');

@@ -1,3 +1,5 @@
+import {useGet,type Row} from '@/workspace/data';
+import { Field, Tabs } from '@/workspace/ui';
 import { randomUUID } from 'expo-crypto';
 import { useShopAction } from '@/workspace/work/context';
 import { AppText as Text } from '@/components/ui/AppText';
@@ -28,9 +30,14 @@ export default function SaleDetailScreen() {
 
   const { data: sale, isLoading } = useSale(id as string);
   const { data: invoiceData, isLoading: isLoadingInvoice, refetch: refetchInvoice } = useInvoice(id as string);
+  const packs=useGet<Row[]>('/trade/packs');
   const createReturn = useCreateReturn();
   const canApprove = useShopAction('medical.approve');
 
+  const [refundMode,setRefundMode]=useState('Cash');
+  const [condition, setCondition] = useState('Quarantine');
+  const [reference,setReference] = useState('');
+  const [reason,setReason] = useState('');
   const [returnQtys, setReturnQtys] = useState<Record<string, number>>({});
   const returnRequest = useRef<{ body: string; key: string } | null>(null);
   const returnSheetRef = useRef<GorhomBottomSheet>(null);
@@ -65,10 +72,19 @@ export default function SaleDetailScreen() {
     }));
   };
 
+  const refundValue = (sale?.items || []).reduce((sum,item) => {
+    const qty = returnQtys[item.saleItemId] || 0;
+    if (!qty || !item.quantity) return sum;
+    const returned = item.quantity - item.returnableQuantity;
+    const amount = item.refundablePaise ?? Math.round(item.total * 100);
+    const boundary = (units:number) => Math.round(amount * units / item.quantity);
+    return sum + boundary(returned + qty) - boundary(returned);
+  },0);
+  const expectedPayout = Math.max(0, refundValue - Math.round((sale?.balanceDue || 0) * 100));
   const processReturn = () => {
     const items = Object.entries(returnQtys)
       .filter(([_, qty]) => qty > 0)
-      .map(([saleItemId, quantity]) => ({ saleItemId, quantity, reason: 'Customer returns' }));
+      .map(([saleItemId, quantity]) => ({ saleItemId, quantity, reason: reason.trim() || condition, disposition: condition.toUpperCase() }));
 
     if (items.length === 0) {
       addToast('Select items to return', 'error');
@@ -76,9 +92,10 @@ export default function SaleDetailScreen() {
     }
 
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    const body = JSON.stringify([id,items]);
+    const refundReference = refundMode === 'Cash' ? undefined : reference.trim() || undefined;
+    const body = JSON.stringify([id,items,refundMode,refundReference,expectedPayout]);
     if (returnRequest.current?.body !== body) returnRequest.current = { body,key:randomUUID() };
-    createReturn.mutate({ saleId: id as string, items, requestId:returnRequest.current.key }, {
+    createReturn.mutate({ saleId: id as string, refundMode:refundMode.toLowerCase(),refundReference,expectedPayout,items, requestId:returnRequest.current.key }, {
       onSuccess: () => {
         returnSheetRef.current?.collapse();
         if (router.canGoBack()) {
@@ -225,6 +242,7 @@ export default function SaleDetailScreen() {
                    <Text style={{ color: theme.colors.text.secondary, fontSize: 12 }}>{item.batchNumber} · Max return {item.returnableQuantity}</Text>
                  </View>
                  <View style={[styles.stepper, { borderColor: theme.colors.border }]}>
+                   {packs.data?.filter(p=>p.id===item.medicineId&&p.strip_size>1).map(p=><View key={p.id}>{[p.strip_size,...(p.box_strips>1?[p.strip_size*p.box_strips]:[])].map((size,i)=><TouchableOpacity key={size} disabled={(returnQtys[item.saleItemId]||0)+size>item.returnableQuantity} onPress={()=>setReturnQtys(prev=>({...prev,[item.saleItemId]:(prev[item.saleItemId]||0)+size}))}><Text>+ {i?'box':'strip'} ({size})</Text></TouchableOpacity>)}</View>)}
                    <TouchableOpacity accessibilityLabel="Decrease return quantity" style={styles.stepBtn} onPress={() => handleDecrementReturn(item.saleItemId)}>
                      <Ionicons name="remove" size={18} color={theme.colors.text.primary} />
                    </TouchableOpacity>
@@ -238,6 +256,17 @@ export default function SaleDetailScreen() {
               </View>
             ))}
 
+            <Text>Refund method for any amount paid out</Text>
+            <Text style={{color:theme.colors.text.primary}}>Condition for selected units · process different conditions separately</Text>
+            <Tabs items={['Quarantine','Damaged','Restock']} value={condition} onChange={setCondition}/>
+            <Text style={{color:theme.colors.text.secondary}}>{condition === 'Restock' ? 'Inspect before restocking. Expired, recalled, disposed and cold-chain stock stays isolated.' : 'Keep these units separate. Record disposal under Cashier shifts.'}</Text>
+            <Text style={{color:theme.colors.text.primary}}>Credit adjustment {formatCurrency((refundValue-expectedPayout)/100)} · Payout {formatCurrency(expectedPayout/100)}</Text>
+            <Field label="Return reason"  value={reason} onChange={setReason}/>
+            <Tabs items={['Cash','UPI','Card']} value={refundMode} onChange={setRefundMode}/>
+            {refundMode !== 'Cash' && expectedPayout > 0 && <>
+              <Text style={{color:theme.colors.text.secondary}}>This records a refund only. Verify the payout after any credit adjustment.</Text>
+              <Field label="Completed refund reference" value={reference} onChange={setReference}/>
+            </>}
             <TouchableOpacity 
               style={[styles.processBtn, { backgroundColor: theme.colors.danger, marginTop: 24 }]}
               onPress={processReturn}

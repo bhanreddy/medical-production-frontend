@@ -8,6 +8,7 @@ export type { ApiPagination };
 export interface SaleItem {
   saleItemId: string;
   returnableQuantity: number;
+  refundablePaise?: number;
   batchNumber: string;
   medicineId: string;
   batchId: string;
@@ -76,12 +77,16 @@ export interface CreateSaleBody {
 }
 
 interface CreateReturnBody {
+  refundMode?: string;
+  refundReference?: string;
+  expectedPayout?: number;
   requestId?: string;
   saleId: string;
   items: Array<{
     saleItemId: string;
     quantity: number;
     reason: string;
+    disposition?: string;
   }>;
 }
 
@@ -203,6 +208,7 @@ export function normalizeSaleRow(raw: Record<string, any>): Sale {
   const items: SaleItem[] = (raw.sale_items ?? raw.items ?? []).map((i: Record<string, any>) => ({
     saleItemId: String(i.id || i._local_id || ''),
     batchNumber: String(i.medicine_batches?.batch_number ?? i.batch_number ?? ''),
+    refundablePaise: i.refundable_paise == null ? undefined : Number(i.refundable_paise),
     returnableQuantity: Math.max(0, Number(i.quantity || 0) - Number(i.returned_quantity || 0)),
     medicineId: String(i.medicine_id ?? ''),
     batchId: String(i.batch_id ?? ''),
@@ -277,9 +283,10 @@ export const salesApi = {
 
   createReturn: async (_body: CreateReturnBody): Promise<{ returnId: string }> => {
     const { data } = await apiClient.post('/sales/returns', {
-      original_sale_id: _body.saleId,
+      expected_payout_paise: _body.expectedPayout,
+      original_sale_id: _body.saleId,refund_mode:_body.refundMode, refund_reference:_body.refundReference,
       _local_id: _body.requestId,
-      items: _body.items.map((i) => ({ sale_item_id: i.saleItemId, quantity: i.quantity, reason: i.reason })),
+      items: _body.items.map((i) => ({ sale_item_id: i.saleItemId, quantity: i.quantity, reason: i.reason, disposition: i.disposition })),
     });
     return { returnId: data.data?._local_id || data.data?.id || data.id };
   },

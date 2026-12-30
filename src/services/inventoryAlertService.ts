@@ -6,12 +6,13 @@ import { attentionWindow, buildRadarItems, matchesAttentionFilter } from './inve
  * One counted query; the full catalog download remains for servers that do not have it yet.
  */
 export const InventoryAlertService = {
-  async getCounts(): Promise<{ expiry: number; lowStock: number; shortbook: number }> {
+  async getCounts(): Promise<{ expiry: number; lowStock: number; shortbook: number; cold?:number }> {
     const window = await attentionWindow();
     try {
       const { data } = await api.get('/inventory/attention-counts', { params: window });
       const body = data?.data ?? data ?? {};
       return {
+        cold:Number(body.cold)||0,
         lowStock: Number(body.low_stock) || 0,
         expiry: Number(body.expiring) || 0,
         shortbook: Number(body.shortbook) || 0,

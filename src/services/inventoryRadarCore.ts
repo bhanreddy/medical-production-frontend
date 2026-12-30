@@ -144,7 +144,7 @@ export async function buildRadarItemsWithStats(): Promise<{
       valuation += qty * purchaseRate;
 
       radarItems.push({
-        id: batch._local_id || batch.id,
+        id: batch.id || batch._local_id,
         productId: med._local_id || med.id,
         name: med.name,
         batch: batch.batch_number || '',
