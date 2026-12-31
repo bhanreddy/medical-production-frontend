@@ -147,7 +147,7 @@ const initialState: CartState = {
   paymentMode: 'cash',
 };
 
-export const createCartStore = () =>
+export const createCartStore = (onClear?: () => void) =>
   create<CartStore>((set, get) => ({
     ...initialState,
     checkoutKey: (payload, generate) => {
@@ -197,7 +197,7 @@ export const createCartStore = () =>
 
     clearCart: () => {
       set(initialState);
-      for (const listener of clearListeners) listener();
+      onClear?.();
     },
 
     getSubtotal: () => {
@@ -227,10 +227,10 @@ export const createCartStore = () =>
     },
   }));
 
-const clearListeners = new Set<() => void>();
 const tabCartStores = new Map<string, ReturnType<typeof createCartStore>>();
 
-export const useCartStore = createCartStore();
+// Only the session-level cart reset should clear every open bill.
+export const useCartStore = createCartStore(clearAllTabCartStores);
 
 export function getTabCartStore(tabId: string) {
   let store = tabCartStores.get(tabId);
@@ -255,10 +255,3 @@ export function clearAllTabCartStores() {
   }
   tabCartStores.clear();
 }
-
-clearListeners.add(() => {
-  for (const store of tabCartStores.values()) {
-    store.setState(initialState);
-  }
-  tabCartStores.clear();
-});

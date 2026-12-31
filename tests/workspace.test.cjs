@@ -87,6 +87,13 @@ test('MRP includes GST and a discount is applied exactly once', () => {
   assert.equal(sale({ gst_rate: 28 }).items[0].gst_rate, 28);
   assert.equal(sale({ mrp: 1.05, discount_pct: 50 }).paid_amount, 0.52);
 });
+test('checkout keeps the approved pricing mode and loss flag from the quote', () => {
+  const payload = sale({ free_quantity: 1 }, { pricing_mode: 'WHOLESALE', allow_loss: true });
+  assert.equal(payload.pricing_mode, 'WHOLESALE');
+  assert.equal(payload.allow_loss, true);
+  assert.equal(payload.items[0].free_quantity, 1);
+  assert.equal(sale().allow_loss, undefined);
+});
 test('credit collection can be partial and never exceeds the invoice', () => {
   const credit = { customer_id: 'c', payment_mode: 'credit', paid_amount: 40 };
   assert.equal(sale({}, credit).paid_amount, 40);
@@ -498,6 +505,11 @@ test('multi-tab cart isolation keeps wholesale and retail drafts independent', (
   assert.equal(retailTab.getState().items.length, 1);
   assert.equal(retailTab.getState().customerId, null);
 
+  retailTab.getState().clearCart();
+  assert.equal(retailTab.getState().items.length, 0);
+  assert.equal(getTabCartStore('tab-wholesale'), wholesaleTab);
+  assert.equal(wholesaleTab.getState().items.length, 20);
+  assert.equal(wholesaleTab.getState().customerId, 'cust-wholesale');
   dropTabCartStore('tab-retail');
   assert.equal(wholesaleTab.getState().items.length, 20);
   assert.equal(wholesaleTab.getState().items[19].batchNumber, 'B20');

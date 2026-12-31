@@ -166,9 +166,10 @@ function Bills({ initial }: { initial?: Row }) {
   useEffect(() => {
     let live = true;
     const init = async () => {
+      let saved: string | null = null;
       let localTabs: string[] | null = null;
       try {
-        const saved = await checkoutJournal(registry);
+        saved = await checkoutJournal(registry);
         if (saved) localTabs = JSON.parse(saved);
       } catch {
         localTabs = null;
@@ -215,6 +216,14 @@ function Bills({ initial }: { initial?: Row }) {
       if (!nextTabs.length) {
         nextTabs = [randomUUID()];
       }
+      try {
+        await checkoutJournal(registry, saved, JSON.stringify(nextTabs));
+      } catch {
+        // A second window may have initialized the registry while drafts loaded.
+        const latest = await checkoutJournal(registry).catch(() => null);
+        if (latest && latest !== saved) nextTabs = JSON.parse(latest);
+      }
+      if (!live) return;
       // Pick up customer pre-selected from Patients view when opening fresh counter.
       const pendingCustomer = !initial ? useCartStore.getState().customerId : null;
       if (pendingCustomer) {
@@ -225,12 +234,6 @@ function Bills({ initial }: { initial?: Row }) {
         useCartStore.getState().setCustomer(null);
       }
 
-      try {
-        await checkoutJournal(registry, undefined, nextTabs.length ? JSON.stringify(nextTabs) : null);
-      } catch {
-        /* non-fatal local registry sync */
-      }
-      if (!live) return;
       setRestored(restoredMap);
       setTabMeta((prev) => ({ ...seededMeta, ...prev }));
       setTabs(nextTabs);

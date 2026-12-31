@@ -27,6 +27,7 @@ export default function PatientDetailScreen() {
 
   const { data: customerData, isLoading: isLoadingCust } = useCustomer(id as string);
   const recordPayment = useRecordPayment();
+  const updateCustomer = useUpdateCustomer();
   const canCollect = useShopAction('medical.collections');
   const canDispense = useShopAction('medical.dispense');
   const setCustomer = useCartStore((s) => s.setCustomer);
@@ -55,7 +56,6 @@ export default function PatientDetailScreen() {
   const { customer, recent_sales = [] } = customerData;
   const score = customer.importanceScore ?? 0;
   const starsFilled = Math.round(score / 20);
-  const updateCustomer = useUpdateCustomer();
 
   const handleWhatsApp = () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);

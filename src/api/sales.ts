@@ -184,6 +184,8 @@ export function buildCreateSalePayload(body: CreateSaleBody): CreateSaleBody {
 
   return {
     ...(body.visit_prescription_id?{visit_prescription_id:body.visit_prescription_id}:{}),
+    ...(body.pricing_mode ? { pricing_mode: body.pricing_mode } : {}),
+    ...(body.allow_loss ? { allow_loss: true } : {}),
     price_includes_tax: true,
     ...(body.received_mode ? { received_mode: body.received_mode } : {}),
     ...(body.idempotency_key ? { idempotency_key: body.idempotency_key } : {}),
