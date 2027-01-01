@@ -9,6 +9,7 @@ import { Edit } from './Forms';
 import { Facts, Records, Scope, OptionsFilter, locationFields, type ScopeData } from './Display';
 import { address, phone, email } from './Organization';
 import { choices, field, group, human, multi, repeated, select, toggle } from './model';
+import { saveClinicalCredentials } from './shiftAssignments';
 import {
   additionalRoles,
   editAccessFields,
@@ -370,12 +371,21 @@ export function StaffDetail({ id, businesses }: { id: string; businesses: Row[] 
                 label="Submit clinical credential"
                 drawer
                 path="/owner/credentials"
+                saveWith={saveClinicalCredentials}
                 fields={[
-                  select('privilege', 'Privilege', catalogue.data?.credentials || [], true),
+                  multi('privileges', 'Privileges', catalogue.data?.credentials || [], [], {
+                    required: true,
+                    allowSelectAll: true,
+                  }),
                   field('registration', 'Registration / verification reference', 'text', true),
                   field('expires_on', 'Expiry date', 'date', true),
                 ]}
                 body={(d) => ({ ...d, employee_id: id })}
+                message={(res) =>
+                  res?.submitted_count
+                    ? `${res.submitted_count} credential${res.submitted_count === 1 ? '' : 's'} submitted.`
+                    : 'Credential submitted.'
+                }
               />
               <Edit
                 label="Custom permissions"

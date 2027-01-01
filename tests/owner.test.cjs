@@ -385,6 +385,41 @@ test('failed batch stops and a manual retry omits previously confirmed shift ass
   assert.deepEqual(sent, ['a', 'b', 'b', 'c']);
 });
 
+test('multi-privilege clinical credential submissions send one request per privilege and retry only unconfirmed ones', async () => {
+  const { saveClinicalCredentials } = load('owner/shiftAssignments');
+  await assert.rejects(
+    saveClinicalCredentials({ privileges: [], registration: 'REG-1' }, assert.fail, assert.fail),
+    /Select at least one privilege/,
+  );
+
+  const sent = [];
+  let draft = {
+    employee_id: 'emp-1',
+    registration: 'REG-1',
+    expires_on: '2027-12-31',
+    privileges: ['clinical.chart', 'hospital.doctor.operate', 'clinical.chart', 'clinical.order'],
+  };
+  await assert.rejects(
+    saveClinicalCredentials(
+      draft,
+      async ({ privilege }) => {
+        sent.push(privilege);
+        if (privilege === 'hospital.doctor.operate') throw Error('timeout');
+      },
+      (patch) => {
+        draft = { ...draft, ...patch };
+      },
+    ),
+    /1 of 3 credentials confirmed/,
+  );
+  assert.deepEqual(sent, ['clinical.chart', 'hospital.doctor.operate']);
+  assert.deepEqual(draft.privileges, ['hospital.doctor.operate', 'clinical.order']);
+
+  const done = await saveClinicalCredentials(draft, async ({ privilege }) => sent.push(privilege), assert.fail);
+  assert.deepEqual(done, { submitted_count: 2 });
+  assert.deepEqual(sent, ['clinical.chart', 'hospital.doctor.operate', 'hospital.doctor.operate', 'clinical.order']);
+});
+
 test('doctor dashboard excludes unassigned worklist results even for multi-role users', () => {
   const { assignedVisits } = load('hospital/queueRows');
   const visits = [true, 1, false, 0, 'false', undefined].map((assigned) => ({ assigned }));
