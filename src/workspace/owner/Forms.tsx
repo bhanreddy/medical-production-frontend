@@ -444,6 +444,7 @@ type EditProps = {
   icon?: LucideIcon;
   kind?: 'solid' | 'quiet' | 'outline' | 'danger' | 'soft';
   compact?: boolean;
+  only?: boolean;
   path: string;
   method?: Method;
   fields?: Spec[] | ((d: Row) => Spec[]);
@@ -466,6 +467,7 @@ export function Edit(props: EditProps) {
         label={props.label}
         icon={props.icon}
         compact={props.compact}
+        only={props.only}
         kind={props.kind || 'outline'}
         disabled={props.disabled}
         onPress={() => show(true)}

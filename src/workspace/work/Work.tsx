@@ -119,6 +119,7 @@ function Team() {
           columns={['full_name', 'role']}
           inline={(r) => (
             <Edit
+              drawer
               label="Assign shift"
               path={path + '/shift'}
               note={r.full_name}
@@ -146,6 +147,7 @@ function Team() {
           inline={(r) =>
             r.status === 'PENDING' && (
               <Edit
+                drawer
                 label="Review leave"
                 path={path + '/leave'}
                 note={r.full_name}

@@ -54,7 +54,7 @@ export function paymentDestination(value?: string) {
 export function home() {
   return accountHome(useAuthStore.getState().user?.role, !!useView.getState().id);
 }
-export async function restore() {
+export async function restore(onHydrated?: () => void) {
   const auth = useAuthStore.getState();
   const saved = await auth.hydrateAuthFromSecureStorage();
   if (!saved) {
@@ -64,6 +64,9 @@ export async function restore() {
   }
   const state = useAuthStore.getState();
   setClinicContext('');
+  if (state.user?.id && state.user.role && state.user.role !== 'SUPER_ADMIN') {
+    onHydrated?.();
+  }
   const revision = SecureStorage.getRevision();
   try {
     const {
@@ -76,7 +79,13 @@ export async function restore() {
     }
     if (user.role === 'SUPER_ADMIN' && state.user?.role === 'SUPER_ADMIN')
       setClinicContext(useView.getState().id);
-    else clinicView();
+    else if (useView.getState().id)
+      clinicView();
+    else if (
+      state.user &&
+      (user.role !== state.user.role || (user.clinic_id || '') !== state.user.clinicId)
+    )
+      clearWorkspace();
     state.setUser({
       id: user.id,
       role: user.role,

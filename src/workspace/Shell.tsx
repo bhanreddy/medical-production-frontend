@@ -264,7 +264,7 @@ function Workspace({ admin, owner, clinic }: { admin?: boolean; owner?: boolean;
     queryKey: ['clinic-header-alerts',place?.branch_id,view.id],
     queryFn: InventoryAlertService.getCounts,
     enabled: storeView && ok('/inventory'),
-    staleTime: 30000,
+    staleTime: 120000,
   });
   const counts = alerts.data,
     alertRows: [string, number, string][] = [

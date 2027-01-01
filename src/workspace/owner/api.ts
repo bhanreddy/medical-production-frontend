@@ -12,7 +12,7 @@ export function useResource<T = Row>(path: string, params?: Row, enabled = true,
   return useQuery({
     queryKey: ['workforce', user, view, path, params],
     enabled: enabled && !!user && !!path,
-    staleTime: 15000,
+    staleTime: 45000,
     refetchInterval: poll,
     queryFn: async ({ signal }) => {
       const { data } = await api.get<Envelope<T>>(path, { params, signal });
@@ -40,6 +40,10 @@ export async function write(path: string, method: Method, body: Row) {
     throw Error('Server response missing. Refresh before retrying.');
   // The write has committed. A slow background refresh must not invite a second submit.
   void queryClient.invalidateQueries({ queryKey: ['workforce'] });
+  if (path.startsWith('/owner/hospitals') || path.startsWith('/owner/employees')) {
+    void queryClient.invalidateQueries({ queryKey: ['hospital'] });
+    void queryClient.invalidateQueries({ queryKey: ['hospital-paged'] });
+  }
   return data.data;
 }
 const mime = {

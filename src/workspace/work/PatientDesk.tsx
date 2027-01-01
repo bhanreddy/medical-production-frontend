@@ -133,6 +133,7 @@ export function PatientDesk({ desk }: { desk: string }) {
             <Section title="Outside your care team">
               <T>Emergency access lasts 30 minutes. Your identity and reason are recorded for review.</T>
               <Edit
+                drawer
                 danger
                 label="Request emergency access"
                 path={base + '/access'}
@@ -169,6 +170,7 @@ function Assignment({ v, staff }: { v: Row; staff: Row[] }) {
         over care.
       </T>
       <Edit
+        drawer
         label="Manage assignment"
         path={base + '/access'}
         fields={[
@@ -219,6 +221,7 @@ function Chart({ v, desk }: { v: Row; desk: string }) {
       <Line>
         {!!kinds.length && (
           <Edit
+            drawer
             label="Add signed entry"
             submit="Sign entry"
             kind="solid"
@@ -230,6 +233,7 @@ function Chart({ v, desk }: { v: Row; desk: string }) {
         )}
         {!!orders.length && (
           <Edit
+            drawer
             label="Place order"
             path={orderPath}
             fields={(d) => [
@@ -253,6 +257,7 @@ function Chart({ v, desk }: { v: Row; desk: string }) {
         )}
         {can('hospital.doctor.operate') && (
           <Edit
+            drawer
             label="Recommend revisit"
             path="/hospital/doctor-contract/revisits"
             fields={[
@@ -268,6 +273,7 @@ function Chart({ v, desk }: { v: Row; desk: string }) {
       )}
       <Section title="Signed patient history">
         <Records
+          drawer
           rows={q.data}
           columns={['created_at', 'kind', 'recorded_by', 'details']}
           details={(r) => (
@@ -286,6 +292,7 @@ function Chart({ v, desk }: { v: Row; desk: string }) {
               />
               {r.can_amend && r.visit_id === v.id && kinds.includes(r.kind) && (
                 <Edit
+                  drawer
                   label="Add amendment"
                   path={'/hospital/' + desk + '/entries'}
                   note="Describe the correction and give the reason. The original stays on the chart."
@@ -309,6 +316,7 @@ function Balance({ v }: { v: Row }) {
         title={'Encounter balance · ' + amount(q.data?.balance)}
         action={
           <Edit
+            drawer
             label="Record transaction"
             path={base + '/balance'}
             note={v.full_name + ' · ' + v.visit_number}
@@ -358,6 +366,7 @@ export function Beds() {
       <Line>
         {w.permissions.includes('hospital.config.manage') && (
           <Edit
+            drawer
             label="Add bed"
             path="/hospital/admissions/beds"
             fields={[field('ward', 'Ward', 'text', true), field('label', 'Bed number', 'text', true)]}
@@ -365,6 +374,7 @@ export function Beds() {
         )}
         {w.permissions.includes('hospital.admissions') && (
           <Edit
+            drawer
             label="Admit patient"
             kind="solid"
             path="/hospital/admissions/move"
@@ -391,6 +401,7 @@ export function Beds() {
           inline={(r) =>
             r.visit_id && w.permissions.includes('hospital.admissions') ? (
               <Edit
+                drawer
                 label="Transfer or discharge"
                 path="/hospital/admissions/move"
                 note={r.full_name + ' · ' + r.patient_code + ' · ' + r.label}

@@ -1,10 +1,11 @@
-import React from 'react';
-import { Page, Status, T } from '../ui';
+import React, { useState } from 'react';
+import { Check, X } from 'lucide-react-native';
+import { Act, Line, Page, Problem, Status, T, useSpace } from '../ui';
 import { Edit } from '../owner/Forms';
 import { Records, Section, Facts } from '../owner/Display';
-import { multi, select, reason } from '../owner/model';
-import { useResource } from '../owner/api';
-import type { Row } from '../data';
+import { field, human, multi, select } from '../owner/model';
+import { useResource, write } from '../owner/api';
+import { date, useJob, type Row } from '../data';
 import { useWork } from './context';
 import type { Access } from './policy';
 
@@ -63,9 +64,60 @@ export function Facilities() {
   );
 }
 export function Reviews() {
+  const { c } = useSpace();
   const q = useResource<Row[]>('/employee/credentials');
   const hospital = useWork().active?.business_type === 'HOSPITAL';
   const log = useResource<Row[]>('/employee/emergency-access', undefined, hospital, 30000);
+  const job = useJob();
+  const [busyId, setBusyId] = useState('');
+
+  function approveCredential(r: Row) {
+    setBusyId(r.id);
+    void job
+      .run(
+        () =>
+          write('/employee/credentials/' + r.id + '/review', 'post', {
+            status: 'APPROVED',
+            reason: 'Verified by clinical lead',
+          }),
+        `Approved ${human(r.privilege)} for ${r.full_name}.`,
+      )
+      .finally(() => setBusyId(''));
+  }
+
+  function renderDecision(
+    r: Row,
+    opts: {
+      status: 'REJECTED' | 'REVOKED';
+      label: string;
+      title: string;
+      submit: string;
+      reasonLabel: string;
+      kind: 'danger' | 'outline';
+      only?: boolean;
+      verb: string;
+    },
+  ) {
+    return (
+      <Edit
+        drawer
+        compact
+        only={opts.only}
+        danger
+        icon={X}
+        kind={opts.kind}
+        label={opts.label}
+        title={opts.title}
+        submit={opts.submit}
+        path={'/employee/credentials/' + r.id + '/review'}
+        note={`${human(r.privilege)} · Reg: ${r.registration} · Expires ${date(r.expires_on)}`}
+        fields={[field('reason', opts.reasonLabel, 'notes', true, { min: 3, max: 300 })]}
+        body={(d) => ({ ...d, status: opts.status })}
+        message={() => `${opts.verb} ${human(r.privilege)} for ${r.full_name}.`}
+      />
+    );
+  }
+
   return (
     <>
       {hospital && (
@@ -79,30 +131,57 @@ export function Reviews() {
           </Status>
         </Section>
       )}
+      <Problem error={job.error} />
       <Status query={q}>
         <Records
           rows={q.data}
+          actionsWeight={1.1}
           columns={['full_name', 'privilege', 'registration', 'expires_on', 'status']}
-          details={(r) => (
-            <>
-              <Facts row={r} keys={['full_name', 'privilege', 'registration', 'expires_on', 'status']} />
-              {['APPROVED', 'PENDING'].includes(r.status) && (
-                <Edit
-                  label="Record decision"
-                  path={'/employee/credentials/' + r.id + '/review'}
-                  fields={[
-                    select(
-                      'status',
-                      'Decision',
-                      r.status === 'PENDING' ? ['APPROVED', 'REJECTED'] : ['REVOKED'],
-                      true,
-                    ),
-                    reason,
-                  ]}
-                />
-              )}
-            </>
-          )}
+          inline={(r) => {
+            if (r.status === 'PENDING') {
+              return (
+                <Line style={{ gap: 8 }}>
+                  <Act
+                    compact
+                    only
+                    icon={Check}
+                    kind="solid"
+                    label={`Approve ${human(r.privilege)} for ${r.full_name}`}
+                    busy={job.pending && busyId === r.id}
+                    disabled={job.pending}
+                    style={{ backgroundColor: c.success, borderColor: c.success }}
+                    onPress={() => approveCredential(r)}
+                  />
+                  {renderDecision(r, {
+                    status: 'REJECTED',
+                    label: `Reject ${human(r.privilege)} for ${r.full_name}`,
+                    title: `Reject · ${r.full_name}`,
+                    submit: 'Reject credential',
+                    reasonLabel: 'Reason for rejection',
+                    kind: 'danger',
+                    only: true,
+                    verb: 'Rejected',
+                  })}
+                </Line>
+              );
+            }
+            if (r.status === 'APPROVED') {
+              return renderDecision(r, {
+                status: 'REVOKED',
+                label: 'Revoke',
+                title: `Revoke · ${r.full_name}`,
+                submit: 'Revoke credential',
+                reasonLabel: 'Reason for revocation',
+                kind: 'outline',
+                verb: 'Revoked',
+              });
+            }
+            return (
+              <T muted size={12}>
+                —
+              </T>
+            );
+          }}
         />
       </Status>
     </>

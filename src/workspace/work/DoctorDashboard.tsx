@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { View } from 'react-native';
-import { Act, Field, Line, Page, Problem, Status, T, go } from '../ui';
+import { Act, Badge, Col, Field, Line, Page, Problem, Status, T, go, useSpace } from '../ui';
 import { Stats } from '../Metrics';
 import { isDay, notify, useDelay, type Row, useJob } from '../data';
 import { Jump, Records, Section, Split } from '../owner/Display';
@@ -11,6 +11,7 @@ import { assignedVisits, summarizeDoctorQueue } from '../hospital/queueRows';
 import { hospitalWrite, todayIso, useHospitalQuery, useQueueEvents } from '../hospital/shared';
 
 export function DoctorDashboard() {
+  const { small } = useSpace();
   const { active: w } = useWork();
   const job = useJob();
   const [date, setDate] = useState(() => todayIso());
@@ -22,6 +23,7 @@ export function DoctorDashboard() {
   const canWorklist = permits(w, '/work/clinical');
   const canPersonal = permits(w, '/employee');
   const canAvailability = permits(w, '/hospital/doctors');
+  const inpatientEnabled = !!w?.modules?.includes('inpatient');
 
   useQueueEvents(w?.business_id || '', w?.branch_id || '', canQueue);
 
@@ -47,74 +49,57 @@ export function DoctorDashboard() {
   const stays = useHospitalQuery<Row>(
     '/hospital/clinical/worklist',
     { admitted: '1', offset },
-    canWorklist && !!w?.modules?.includes('inpatient'),
+    canWorklist && inpatientEnabled,
     20000,
   );
   if (!w) return null;
+
   const stats = summarizeDoctorQueue(queueQ.data || []);
   const visits = assignedVisits(worklistQ.data?.visits || []).filter((v: Row) => !v.admitted_at);
+  const admittedVisits: Row[] = stays.data?.visits || [];
   const nextDoctorId = stats.nextWaiting?.doctor_id;
-
+  const actionablePending = w.pending.filter((k) => k !== 'clinical.acute' || w.modules.includes('acute'));
   const extraDesks = Object.entries(desks).filter(([id]) => id !== 'clinical' && permits(w, '/work/' + id));
 
   return (
-    <Page title="Doctor dashboard" subtitle={`${w.name} · ${w.branch}`}>
-      {!!w.pending.length && (
-        <Section title="Awaiting clinical approval">
-          <T>{w.pending.map(human).join(' · ')}</T>
-        </Section>
-      )}
-
-      <Line style={{ alignItems: 'flex-end' }}>
-        <Field
-          label="Date"
-          placeholder="YYYY-MM-DD"
-          value={date}
-          onChange={setDate}
-          style={{ minWidth: 160 }}
-        />
-        {canQueue && stats.nextWaiting && nextDoctorId && (
-          <Act
-            label="Call next"
-            kind="solid"
-            busy={job.pending}
-            onPress={() =>
-              job.run(async () => {
-                const res = await hospitalWrite('/hospital/queue/next/call', 'post', {
-                  hospital_id: w.business_id,
-                  branch_id: w.branch_id,
-                  doctor_id: nextDoctorId,
-                  queue_date: date,
-                });
-                notify(`Called token ${res.token_number} (${res.patient_name}).`);
-              })
-            }
+    <Page
+      title="Doctor dashboard"
+      subtitle={`${w.name} · ${w.branch}`}
+      style={{ gap: 14 }}
+      actions={
+        <Line style={{ alignItems: 'center', gap: 10 }}>
+          <Field
+            label=""
+            accessibilityLabel="Queue date"
+            placeholder="YYYY-MM-DD"
+            value={date}
+            onChange={setDate}
+            style={{ width: 152 }}
           />
-        )}
-      </Line>
-
-      {date.trim().length > 0 && !validDate && <Problem error="Enter a valid date in YYYY-MM-DD format." />}
-
-      {canWorklist && w.modules.includes('inpatient') && (
-        <Section title="Admitted patients">
-          <Status query={stays}>
-            <Records
-              rows={stays.data?.visits || []}
-              columns={['patient_code', 'full_name', 'ward', 'bed', 'admitted_at']}
-              empty="No active admissions assigned to you."
-              inline={(r) => (
-                <Act compact label="Open chart" onPress={() => go('/work/clinical?visit=' + r.id)} />
-              )}
+          {canQueue && stats.nextWaiting && nextDoctorId && (
+            <Act
+              label="Call next"
+              kind="solid"
+              busy={job.pending}
+              onPress={() =>
+                job.run(async () => {
+                  const res = await hospitalWrite('/hospital/queue/next/call', 'post', {
+                    hospital_id: w.business_id,
+                    branch_id: w.branch_id,
+                    doctor_id: nextDoctorId,
+                    queue_date: date,
+                  });
+                  notify(`Called token ${res.token_number} (${res.patient_name}).`);
+                })
+              }
             />
-            <Line>
-              {offset > 0 && <Act label="Previous" onPress={() => page(offset - 100)} />}
-              {stays.data?.visits?.length === 100 && (
-                <Act label="More admissions" onPress={() => page(offset + 100)} />
-              )}
-            </Line>
-          </Status>
-        </Section>
-      )}
+          )}
+        </Line>
+      }
+    >
+      {date.trim().length > 0 && !validDate && <Problem error="Enter a valid date in YYYY-MM-DD format." />}
+      <Problem error={job.error} />
+
       <Stats
         items={[
           [
@@ -131,23 +116,36 @@ export function DoctorDashboard() {
         ]}
       />
 
-      <Problem error={job.error} />
-
       <Split>
-        <Section title="Patient queue" action={<T size={12} muted>{`${stats.active.length} active`}</T>}>
+        <Section
+          title="Patient queue"
+          action={<Badge>{`${stats.active.length} active`}</Badge>}
+        >
           <Status query={queueQ}>
             <Records
               rows={stats.active}
-              empty="No patients in queue"
+              empty="No patients waiting for consultation"
               columns={[
-                'token_number|Token|0.75',
-                'patient_name|Patient|1.1',
-                'wait_display|Wait|0.6',
-                'status||0.9',
+                [
+                  'Token',
+                  (r) => (
+                    <Col style={{ gap: 1 }}>
+                      <T bold size={13}>
+                        {r.token_number}
+                      </T>
+                      <T muted size={11}>
+                        {r.wait_display}
+                      </T>
+                    </Col>
+                  ),
+                  0.7,
+                ],
+                'patient_name|Patient|0.95',
+                'status||0.75',
               ]}
-              actionsWeight={2.1}
+              actionsWeight={1.8}
               inline={(r) => (
-                <Line style={{ gap: 6 }}>
+                <Line style={{ gap: 6, flexWrap: small ? 'wrap' : 'nowrap' }}>
                   {r.status === 'WAITING' && canQueue && (
                     <Act
                       compact
@@ -210,19 +208,39 @@ export function DoctorDashboard() {
         </Section>
 
         {canWorklist && (
-          <Section title="Assigned visits">
-            <Field label="Search patient or visit" value={search} onChange={setSearch} />
+          <Section
+            title="Assigned visits"
+            action={<Badge>{`${visits.length} open`}</Badge>}
+          >
+            <Field
+              label=""
+              accessibilityLabel="Search patient or visit"
+              placeholder="Search patient, ID, or visit #"
+              value={search}
+              onChange={setSearch}
+            />
             <Status query={worklistQ}>
               <Records
                 rows={visits}
                 empty="No assigned visits"
                 columns={[
-                  'patient_code|Patient ID|1.15',
-                  'full_name|Patient|1.1',
-                  'visit_number|Visit #|0.95',
-                  'visit_status|Status|0.9',
+                  [
+                    'Patient',
+                    (r) => (
+                      <Col style={{ gap: 1 }}>
+                        <T bold size={13}>
+                          {r.full_name}
+                        </T>
+                        <T muted size={11}>
+                          {`${r.patient_code} · ${r.visit_number}`}
+                        </T>
+                      </Col>
+                    ),
+                    1.2,
+                  ],
+                  'visit_status|Status|0.75',
                 ]}
-                actionsWeight={1.05}
+                actionsWeight={0.85}
                 inline={(r) => (
                   <Act
                     compact
@@ -239,6 +257,44 @@ export function DoctorDashboard() {
           </Section>
         )}
       </Split>
+
+      {canWorklist && inpatientEnabled && (
+        <Section
+          title="Admitted patients"
+          action={<Badge>{`${admittedVisits.length} active`}</Badge>}
+        >
+          {stays.isPending || stays.isError || admittedVisits.length > 0 ? (
+            <Status query={stays}>
+              <Records
+                rows={admittedVisits}
+                columns={['patient_code', 'full_name', 'ward', 'bed', 'admitted_at']}
+                empty="No active admissions assigned to you."
+                inline={(r) => (
+                  <Act compact label="Open chart" onPress={() => go('/work/clinical?visit=' + r.id)} />
+                )}
+              />
+              <Line>
+                {offset > 0 && <Act label="Previous" onPress={() => page(offset - 100)} />}
+                {admittedVisits.length === 100 && (
+                  <Act label="More admissions" onPress={() => page(offset + 100)} />
+                )}
+              </Line>
+            </Status>
+          ) : (
+            <T muted size={13}>
+              No active admissions assigned to you.
+            </T>
+          )}
+        </Section>
+      )}
+
+      {!!actionablePending.length && (
+        <Section title="Awaiting clinical approval">
+          <T size={13} muted>
+            {actionablePending.map(human).join(' · ')}
+          </T>
+        </Section>
+      )}
 
       {(extraDesks.length > 0 || canPersonal || canAvailability) && (
         <Line>

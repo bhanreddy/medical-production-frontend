@@ -514,19 +514,22 @@ export function Field({
           onBlur={() => set(false)}
           {...props}
           secureTextEntry={revealPassword ? !visible : props.secureTextEntry}
-          style={{
-            minHeight: props.multiline ? 90 : 44,
-            fontSize: small ? 16 : 14,
-            fontFamily: theme.typography.family.medium,
-            color: c.text.primary,
-            backgroundColor: c.surface,
-            borderWidth: 1,
-            borderColor: focus ? c.primary : c.border,
-            borderRadius: 10,
-            paddingLeft: 12,
-            paddingRight: withCalendar || revealPassword ? 46 : 12,
-            paddingVertical: 9,
-          }}
+          style={[
+            {
+              minHeight: props.multiline ? 90 : 44,
+              fontSize: small ? 16 : 14,
+              fontFamily: theme.typography.family.medium,
+              color: c.text.primary,
+              backgroundColor: c.surface,
+              borderWidth: 1,
+              borderColor: focus ? c.primary : c.border,
+              borderRadius: 10,
+              paddingLeft: 12,
+              paddingRight: withCalendar || revealPassword ? 46 : 12,
+              paddingVertical: 9,
+            },
+            Platform.OS === 'web' ? ({ outlineStyle: 'none', outlineWidth: 0 } as any) : null,
+          ]}
         />
         {revealPassword && (
           <Pressable

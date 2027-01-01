@@ -1,32 +1,34 @@
 import React, { useState } from 'react';
 import { View } from 'react-native';
 import { Plus } from 'lucide-react-native';
-import { Act, Page, Panel, Status, T, Line, Col, Badge, grow, useSpace } from '../ui';
+import { Act, Page, Panel, Problem, Status, T, Line, Col, Badge, grow, useSpace } from '../ui';
 import { permits } from '../work/policy';
 import { useWork } from '../work/context';
 import { Stats } from '../Metrics';
 import { amount } from '../owner/model';
 import { Facts, Jump, Records, Section, Split } from '../owner/Display';
-import type { Row } from '../data';
-import { BookAppointmentModal } from './Appointments';
+import { useJob, type Row } from '../data';
+import { BookAppointmentModal, runArriveAndQueue } from './Appointments';
 import { activeQueueRows } from './queueRows';
-import { HospitalScope, todayIso, useHospitalQuery, type HospitalScopeValue } from './shared';
+import { HospitalScope, todayIso, useHospitalPaginated, useHospitalQuery, type HospitalScopeValue } from './shared';
 
 export function ReceptionDashboard() {
   const [bookOpen, setBookOpen] = useState(false);
   const { active } = useWork();
   const canBook = permits(active, '/hospital/appointments');
   return (
-    <Page
-      title="Hospital Reception"
-      subtitle="Daily patient flow, appointments, queues, revisits, and collections"
-      actions={
-        canBook ? (
-          <Act label="Book appointment" icon={Plus} kind="solid" onPress={() => setBookOpen(true)} />
-        ) : undefined
-      }
-    >
-      <HospitalScope dates doctorFilter>
+    <Page style={{ gap: 14 }}>
+      <HospitalScope
+        dates
+        doctorFilter
+        title="Hospital Reception"
+        subtitle="Daily patient flow, appointments, queues, revisits, and collections"
+        action={
+          canBook ? (
+            <Act label="Book appointment" icon={Plus} kind="solid" onPress={() => setBookOpen(true)} />
+          ) : undefined
+        }
+      >
         {(scope) => (
           <DashboardBody
             scope={scope}
@@ -50,8 +52,10 @@ function DashboardBody({
 }) {
   const { c } = useSpace();
   const { active } = useWork();
+  const job = useJob();
   const allowed = (path: string) => permits(active, '/hospital/' + path);
   const canQueue = allowed('queue');
+  const canAppointments = allowed('appointments');
   const q = useHospitalQuery('/hospital/reception/dashboard', scope.params, Boolean(scope.hospitalId), 20_000);
   const queueQ = useHospitalQuery<Row[]>(
     '/hospital/queue',
@@ -64,6 +68,12 @@ function DashboardBody({
     Boolean(scope.hospitalId && canQueue),
     10_000,
   );
+  const appointmentsQ = useHospitalPaginated(
+    '/hospital/appointments',
+    { ...scope.params, page: 1, limit: 10 },
+    Boolean(scope.hospitalId && canAppointments),
+    20_000,
+  );
   const d = q.data;
   const p = d?.patient_statistics;
   const a = d?.appointment_statistics;
@@ -71,6 +81,8 @@ function DashboardBody({
   const rev = d?.revisit_statistics;
   const col = d?.collection_statistics;
   const queuePatients = activeQueueRows(queueQ.data || []);
+  const appointments: Row[] = appointmentsQ.data?.data || [];
+  const appointmentsTotal = appointmentsQ.data?.pagination?.total ?? appointments.length;
 
   return (
     <Status query={q}>
@@ -84,6 +96,74 @@ function DashboardBody({
               ...(allowed('collections') ? [['Net collections', amount(col?.net_collections_paise), `${amount(col?.pending_consultation_payments_paise)} pending`] as [string,string,string]] : []),
             ]}
           />
+          <Split>
+            {canQueue && (
+              <Section
+                title="Patients in queue"
+                action={<Badge>{`${queuePatients.length} active`}</Badge>}
+              >
+                <Status query={queueQ}>
+                  <Records
+                    rows={queuePatients}
+                    empty="No patients currently in queue"
+                    columns={[
+                      'token_number|Token|0.75',
+                      'patient_name|Patient|1.05',
+                      'doctor_name|Doctor|1',
+                      'wait_display|Wait|0.6',
+                      'status||0.9',
+                    ]}
+                  />
+                </Status>
+                <View style={{ marginTop: 'auto' }}>
+                  <Jump path="/hospital/queue" label="Manage live queue" detail="Call next, skip, recall, or transfer tokens" />
+                </View>
+              </Section>
+            )}
+            <Section
+              title="Appointments"
+              action={canAppointments ? <Badge>{`${appointmentsTotal} in period`}</Badge> : undefined}
+            >
+              {canAppointments ? (
+                <>
+                  <Problem error={job.error} />
+                  <Status query={appointmentsQ}>
+                    <Records
+                      rows={appointments}
+                      empty="No appointments in selected range"
+                      columns={[
+                        'patient_name|Patient|0.85',
+                        'doctor_name|Doctor|0.8',
+                        'status||0.7',
+                      ]}
+                      actionsWeight={1.45}
+                      inline={(r) =>
+                        ['BOOKED', 'CONFIRMED'].includes(r.status) ? (
+                          <Act
+                            compact
+                            label="Arrive & queue"
+                            kind="solid"
+                            busy={job.pending}
+                            onPress={() => runArriveAndQueue(job, r.id)}
+                          />
+                        ) : (
+                          <T muted size={12}>
+                            —
+                          </T>
+                        )
+                      }
+                    />
+                  </Status>
+                </>
+              ) : null}
+              <T size={12} muted>
+                {`${a?.upcoming_appointments ?? 0} upcoming · ${a?.confirmed_appointments ?? 0} confirmed · ${a?.arrived_patients ?? 0} arrived · ${a?.cancelled_appointments ?? 0} cancelled · ${a?.no_show_appointments ?? 0} no-show`}
+              </T>
+              <View style={{ marginTop: 'auto' }}>
+                <Jump path="/hospital/appointments" label="Manage appointments" detail="Book, confirm, reschedule, or mark arrival" />
+              </View>
+            </Section>
+          </Split>
           <Split>
             <Section
               title="Doctors"
@@ -108,47 +188,6 @@ function DashboardBody({
                   'completed_count|Completed|0.75',
                 ]}
               />
-            </Section>
-            {canQueue && (
-              <Section
-                title="Patients in queue"
-                action={<Badge>{`${queuePatients.length} active`}</Badge>}
-              >
-                <Status query={queueQ}>
-                  <Records
-                    rows={queuePatients}
-                    empty="No patients currently in queue"
-                    columns={[
-                      'token_number|Token|0.75',
-                      'patient_name|Patient|1.05',
-                      'doctor_name|Doctor|1',
-                      'wait_display|Wait|0.6',
-                      'status||0.9',
-                    ]}
-                  />
-                </Status>
-                <View style={{ marginTop: 'auto' }}>
-                  <Jump path="/hospital/queue" label="Manage live queue" detail="Call next, skip, recall, or transfer tokens" />
-                </View>
-              </Section>
-            )}
-          </Split>
-          <Split>
-            <Section title="Appointments">
-              <Facts
-                row={a}
-                keys={[
-                  'period_appointments|Appointments in period',
-                  'upcoming_appointments|Upcoming appointments',
-                  'confirmed_appointments|Confirmed',
-                  'arrived_patients|Arrived',
-                  'cancelled_appointments|Cancelled',
-                  'no_show_appointments|No-show',
-                ]}
-              />
-              <View style={{ marginTop: 'auto' }}>
-                <Jump path="/hospital/appointments" label="Manage appointments" detail="Book, confirm, reschedule, or mark arrival" />
-              </View>
             </Section>
             <Section title="Revisits">
               <Facts

@@ -71,6 +71,7 @@ export function AddEmployee({ businesses, initial = {} }: { businesses: Row[]; i
   return (
     <Edit
       label={initial.role === 'RECEPTIONIST' ? 'Add receptionist' : 'Add employee'}
+      drawer
       kind="solid"
       icon={Plus}
       path="/owner/employees"
@@ -160,6 +161,7 @@ function Directory({ businesses, location, business }: ScopeData) {
       </Line>
       <Status query={query}>
         <Records
+          drawer
           rows={query.data?.data}
           columns={[
             'full_name',
@@ -222,6 +224,7 @@ export function StaffDetail({ id, businesses }: { id: string; businesses: Row[] 
               <Line>
                 <Edit
                   label="Edit employee"
+                  drawer
                   method="put"
                   kind="solid"
                   path={path}
@@ -272,6 +275,7 @@ export function StaffDetail({ id, businesses }: { id: string; businesses: Row[] 
           {tab === 'Assignments' && (
             <>
               <Records
+                drawer
                 rows={r.assignments}
                 columns={[
                   'business_name',
@@ -288,6 +292,7 @@ export function StaffDetail({ id, businesses }: { id: string; businesses: Row[] 
                     {!!a.is_active && (
                       <Edit
                         label="Edit assignment access"
+                        drawer
                         method="put"
                         path={'/owner/assignments/' + a.id}
                         initial={a}
@@ -324,6 +329,7 @@ export function StaffDetail({ id, businesses }: { id: string; businesses: Row[] 
                 {['transfer', 'assignments'].map((action) => (
                   <Edit
                     key={action}
+                    drawer
                     path={path + '/' + action}
                     label={action === 'transfer' ? 'Transfer' : 'Add assignment'}
                     note={
@@ -362,6 +368,7 @@ export function StaffDetail({ id, businesses }: { id: string; businesses: Row[] 
               )}
               <Edit
                 label="Submit clinical credential"
+                drawer
                 path="/owner/credentials"
                 fields={[
                   select('privilege', 'Privilege', catalogue.data?.credentials || [], true),
@@ -372,6 +379,7 @@ export function StaffDetail({ id, businesses }: { id: string; businesses: Row[] 
               />
               <Edit
                 label="Custom permissions"
+                drawer
                 disabled={user === r.user_id}
                 path={'/owner/permissions/employees/' + id}
                 method="put"
@@ -400,6 +408,7 @@ export function StaffDetail({ id, businesses }: { id: string; businesses: Row[] 
           {tab === 'History' && (
             <Status query={history}>
               <Records
+                drawer
                 rows={history.data}
                 columns={['event_type', 'summary', 'created_at']}
                 details={(h) => <Facts row={h} keys={['actor_user_id', 'old_value', 'new_value']} />}
@@ -423,6 +432,7 @@ export function Roles() {
   const create = (r?: Row) => (
     <Edit
       key={scope}
+      drawer
       label={r ? 'Clone role' : 'Create role'}
       path="/owner/roles"
       disabled={!catalogue.data || !q.data}
@@ -456,6 +466,7 @@ export function Roles() {
       <Status query={q}>
         <Records
           key={scope}
+          drawer
           rows={roleNames.map((role) => ({ id: role, role, permissions: [], ...roles[role] }))}
           columns={[
             ['Role', (r) => human(r.role)],
@@ -490,6 +501,7 @@ export function Roles() {
               {scope !== 'OWNER' && r.role !== 'CLINICAL_LEAD' && (
                 <Edit
                   disabled={!catalogue.data}
+                  drawer
                   label="Edit permissions"
                   path={'/owner/roles/' + scope + '/' + r.role}
                   initial={r}

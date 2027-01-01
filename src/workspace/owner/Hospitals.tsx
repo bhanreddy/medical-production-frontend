@@ -124,6 +124,7 @@ function Hospital({ scope, tab }: { scope: ScopeData; tab: string }) {
             <AddEmployee businesses={[r]} initial={{ business_id: r.id, role: 'RECEPTIONIST' }} />
           </Line>
           <Records
+            drawer
             rows={r.receptionists}
             columns={['full_name', 'employee_code', 'branch_name', 'status']}
             details={(e) => <StaffDetail id={e.id} businesses={scope.businesses} />}
@@ -168,10 +169,45 @@ function Doctors({ hospital, path }: { hospital: Row; path: string }) {
   const ownerId = useAuthStore((s) => s.user?.id);
   const save = useStaffSave();
   const roles = useRoleOptions();
-  const branch = select('branch_id', 'Branch', options(active(hospital.branches)));
+  const activeBranches = active(hospital.branches);
+  const branch = select('branch_id', 'Branch', options(activeBranches));
+  function editDoctor(r: Row) {
+    const validBranch = activeBranches.some((b) => b.id === r.branch_id) ? r.branch_id : null;
+    return (
+      <Edit
+        label="Edit doctor"
+        drawer
+        kind="outline"
+        path={path + '/doctors/' + r.id}
+        method="put"
+        initial={{
+          branch_id: validBranch,
+          registration_number: r.registration_number ?? '',
+          registration_authority: r.registration_authority ?? null,
+          specialization: r.specialization ?? null,
+          phone: r.phone ?? null,
+          consultation_fee_paise: r.consultation_fee_paise ?? 0,
+          revisit_fee_paise: r.revisit_fee_paise ?? 0,
+          slot_duration_minutes: r.slot_duration_minutes ?? 15,
+        }}
+        fields={[
+          { ...branch, nullable: true },
+          field('registration_number', 'Registration number', 'text', true),
+          field('registration_authority', 'Registration authority', 'text', false, { nullable: true }),
+          field('specialization', 'Specialization', 'text', false, { nullable: true }),
+          phone,
+          fee,
+          field('revisit_fee_paise', 'Revisit fee', 'money'),
+          duration,
+        ]}
+        message={() => 'Doctor details updated.'}
+      />
+    );
+  }
   function editSchedule(r: Row, compact = false) {
     const schedules = r.schedules.filter((s: Row) => s.is_active);
     const grouped = groupSchedules(schedules);
+    const validBranch = activeBranches.some((b) => b.id === r.branch_id) ? r.branch_id : null;
     return (
       <Edit
         label="Edit schedule"
@@ -180,7 +216,19 @@ function Doctors({ hospital, path }: { hospital: Row; path: string }) {
         kind={compact ? 'outline' : 'solid'}
         path={path + '/doctors/' + r.id + '/schedule'}
         method="put"
-        initial={grouped.length ? { schedules: grouped } : {}}
+        initial={
+          grouped.length
+            ? { schedules: grouped }
+            : {
+                schedules: [
+                  {
+                    ...(validBranch ? { branch_id: validBranch } : {}),
+                    consultation_fee_paise: r.consultation_fee_paise ?? 0,
+                    slot_duration_minutes: r.slot_duration_minutes ?? 15,
+                  },
+                ],
+              }
+        }
         note={'Replace the weekly schedule for ' + r.name + '. Include every session to keep.'}
         fields={[
           repeated(
@@ -284,6 +332,7 @@ function Doctors({ hospital, path }: { hospital: Row; path: string }) {
                   'slot_duration_minutes',
                 ]}
               />
+              <Line>{editDoctor(r)}</Line>
               {!schedules.length && (
                 <T muted>
                   No weekly schedule configured. Receptionists cannot book regular appointment slots until you add sessions below.

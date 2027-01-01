@@ -22,6 +22,29 @@ const themeColors = `
   }
 `;
 
+function webAutofillCss(isDark: boolean): string {
+  const colors = (isDark ? darkTheme : theme).colors;
+  const surface = colors.surface;
+  const textColor = isDark ? '#EEF2FB' : colors.text.primary;
+  return `
+    :root {
+      color-scheme: ${isDark ? 'dark' : 'light'};
+    }
+    input:-webkit-autofill,
+    input:-webkit-autofill:hover,
+    input:-webkit-autofill:focus,
+    input:-webkit-autofill:active,
+    textarea:-webkit-autofill,
+    select:-webkit-autofill {
+      -webkit-text-fill-color: ${textColor} !important;
+      caret-color: ${textColor} !important;
+      -webkit-box-shadow: 0 0 0 1000px ${surface} inset !important;
+      box-shadow: 0 0 0 1000px ${surface} inset !important;
+      transition: background-color 99999s ease-in-out 0s;
+    }
+  `;
+}
+
 export function ThemeFade() {
   const { isDark } = useTheme();
   const { reduceMotion } = useGlassPreferences();
@@ -39,8 +62,11 @@ export function ThemeFade() {
     return () => clearTimeout(timer);
   }, [isDark, reduceMotion]);
 
+  if (Platform.OS === 'web') {
+    const css = webAutofillCss(isDark) + (active && !reduceMotion ? themeColors : '');
+    return <style>{css}</style>;
+  }
   if (!active || reduceMotion) return null;
-  if (Platform.OS === 'web') return <style>{themeColors}</style>;
   return <SurfaceFade key={String(isDark)} dark={isDark} />;
 }
 

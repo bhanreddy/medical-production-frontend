@@ -38,7 +38,7 @@ function Bootstrap() {
   const [ready, set] = useState(false);
   const retry = () => {
     set(false);
-    void restore()
+    void restore(() => set(true))
       .catch(() => useAuthStore.setState({ restoreError: true }))
       .finally(() => set(true));
   };
@@ -74,14 +74,13 @@ function Bootstrap() {
   return <Stack screenOptions={{ headerShown: false, animation: 'none' }} />;
 }
 export default function RootLayout() {
-  const [fontsLoaded, fontError] = useFonts({
+  useFonts({
     JetBrainsMono_500Medium,
     PlusJakartaSans_400Regular,
     PlusJakartaSans_500Medium,
     PlusJakartaSans_600SemiBold,
     PlusJakartaSans_700Bold,
   });
-  if (!fontsLoaded && !fontError) return null;
   return (
     <GestureHandlerRootView style={styles.container}>
       <QueryClientProvider client={queryClient}>

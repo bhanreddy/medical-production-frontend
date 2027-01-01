@@ -1,5 +1,6 @@
 import { forwardRef, useState } from 'react';
 import {
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -51,7 +52,13 @@ export const LoginInput = forwardRef<TextInput, LoginInputProps>(function LoginI
           ref={ref}
           accessibilityLabel={label}
           accessibilityHint={error}
-          style={[styles.input, { color: ink, fontFamily: theme.typography.family.regular }]}
+          style={[
+            styles.input,
+            { color: ink, fontFamily: theme.typography.family.regular },
+            Platform.OS === 'web'
+              ? ({ outlineStyle: 'none', outlineWidth: 0, backgroundColor: 'transparent' } as any)
+              : null,
+          ]}
           secureTextEntry={secureTextEntry && !visible}
           autoCorrect={false}
           selectionColor={accent}

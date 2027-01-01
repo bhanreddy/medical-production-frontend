@@ -29,7 +29,7 @@ export function AccessBoundary({ children, managing }: { children: React.ReactNo
   const id = useAuthStore((s) => s.workplaceId);
   const owner = useAuthStore((s) => s.user?.role === 'OWNER');
   const [switching, setSwitching] = useState(false);
-  const q = useResource<Access>('/auth/access', undefined, true, 15000);
+  const q = useResource<Access>('/auth/access', undefined, true, 120000);
   const places = (owner ? q.data?.staff_workplaces : q.data?.workplaces) || [];
   const active = managing ? undefined : places.find((w) => w.branch_id === id) || places[0];
   function switchTo(place: Place) {

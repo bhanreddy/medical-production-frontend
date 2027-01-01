@@ -55,6 +55,7 @@ export function Jobs({ desk }: { desk: string }) {
           canCreate ? (
             <Edit
               key={kind}
+              drawer
               label={'New ' + human(kind).toLowerCase()}
               kind="solid"
               path={path}
@@ -67,6 +68,7 @@ export function Jobs({ desk }: { desk: string }) {
         <Status query={q}>
           <Records
             key={kind}
+            drawer
             rows={q.data}
             empty="No requests at this branch."
             columns={[
@@ -85,6 +87,7 @@ export function Jobs({ desk }: { desk: string }) {
                       <Supply key={r.id + r.status} row={r} path={path + '/' + r.id} />
                     ) : (
                       <Edit
+                        drawer
                         label={human(r.action)}
                         kind="solid"
                         path={path + '/' + r.id}
@@ -102,6 +105,7 @@ export function Jobs({ desk }: { desk: string }) {
                     )}
                     {kind !== 'CLEAN' && (
                       <Edit
+                        drawer
                         danger
                         label="Reject"
                         path={path + '/' + r.id}
@@ -150,6 +154,7 @@ function Supply({ row, path }: { row: Row; path: string }) {
         ) : (
           <Edit
             key={JSON.stringify(options)}
+            drawer
             label={verify ? 'Verify prescription' : 'Record dispensing'}
             kind="solid"
             path={path}
