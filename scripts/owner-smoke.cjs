@@ -338,6 +338,9 @@ async function checkOwner({ page, visit, login, btn, count, last }) {
   await btn('Existing patient').click();
   await btn('QA Patient (P1)').click();
   await btn('QA Doctor').click();
+  await btn('Set specific time (optional)').waitFor();
+  assert.equal(await btn('Book appointment').isEnabled(), true);
+  await btn('Set specific time (optional)').click();
   await btn('09:00 AM – 09:15 AM').click();
   assert.equal(await btn('Book appointment').isEnabled(), true);
   await page.getByLabel('Search patient', { exact: true }).fill('another');

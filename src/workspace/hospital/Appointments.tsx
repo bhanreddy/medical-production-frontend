@@ -224,19 +224,17 @@ function validateSlotInput(opts: {
   if (!opts.slots.allSlots.length) {
     throw Error('No consultation schedule configured for this date.');
   }
-  if (time) {
-    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) {
-      throw Error('Enter time in 24-hour HH:MM format (e.g. 09:30).');
+  if (time || opts.requireTime) {
+    if (!opts.slots.openSlots.some((s) => s.start_time === time)) {
+      throw Error('Select one of the available slots.');
     }
     return time;
-  }
-  if (opts.requireTime) {
-    return opts.slots.openSlots[0]?.start_time || opts.slots.allSlots[0]?.start_time || '09:00';
   }
   return undefined;
 }
 
 function SlotSelection({
+  rescheduling = false,
   dateLabel,
   date,
   onDateChange,
@@ -250,6 +248,7 @@ function SlotSelection({
   slots,
   aside,
 }: {
+  rescheduling?: boolean;
   dateLabel: string;
   date: string;
   onDateChange: (v: string) => void;
@@ -266,6 +265,9 @@ function SlotSelection({
   const { c } = useSpace();
   const [customTime, setCustomTime] = useState(false);
   const { validDate, query, allSlots, reasonCode, blocked } = slots;
+  const { openSlots } = slots;
+  const slotLabel = (s: Row) => `${formatTime12(s.start_time)} – ${formatTime12(s.end_time)}`;
+  const selected = openSlots.find((s) => s.start_time === slotTime);
   const sessionStart = allSlots[0]?.start_time;
   const sessionEnd = allSlots[allSlots.length - 1]?.end_time;
   const unavailableMessage =
@@ -322,7 +324,7 @@ function SlotSelection({
                   {`Doctor available · ${formatTime12(sessionStart)} – ${formatTime12(sessionEnd)}`}
                 </T>
                 <T size={12} muted>
-                  Appointments are added to the session queue automatically without per-slot patient caps.
+                  {rescheduling ? 'Choose an available time to reschedule.' : 'Leave the time unset to join the session queue.'}
                 </T>
               </Panel>
             ) : allSlots.length === 0 && !override ? (
@@ -334,19 +336,28 @@ function SlotSelection({
             ) : null}
             {!blocked && allSlots.length > 0 && !override && (
               <>
-                <Line>
+                {!rescheduling && (
                   <Act
-                    label={customTime ? 'Use automatic turn time ✓' : 'Set specific time (optional)'}
+                    label={customTime ? 'Use automatic turn time' : 'Set specific time (optional)'}
                     kind="outline"
                     onPress={() => {
-                      if (customTime) onSlotTimeChange('');
+                      onSlotTimeChange('');
                       setCustomTime(!customTime);
                     }}
                   />
-                </Line>
-                {customTime && (
-                  <TimeInput label="Appointment time (optional)" value={slotTime} onChange={onSlotTimeChange} />
                 )}
+                {(rescheduling || customTime) && (openSlots.length ? (
+                  <Tabs
+                    items={openSlots.map(slotLabel)}
+                    value={selected ? slotLabel(selected) : ''}
+                    onChange={(label) => {
+                      const match = openSlots.find((s) => slotLabel(s) === label);
+                      if (match) onSlotTimeChange(match.start_time);
+                    }}
+                  />
+                ) : (
+                  <T muted size={13}>No fixed times are available for this date.</T>
+                ))}
               </>
             )}
             {!blocked && onOverrideChange && onOverrideReasonChange && (
@@ -391,7 +402,7 @@ function RescheduleAppointmentModal({
 }) {
   const job = useJob();
   const [newDate, setNewDate] = useState(() => String(target.appointment_date).slice(0, 10));
-  const [newTime, setNewTime] = useState(() => String(target.slot_start_time || ''));
+  const [newTime, setNewTime] = useState('');
   const [reason, setReason] = useState('');
   const slots = useDoctorSlots(scope, target.doctor_id, newDate);
 
@@ -421,6 +432,9 @@ function RescheduleAppointmentModal({
                 });
                 if (reason.trim().length < 3)
                   throw Error('Enter a rescheduling reason (at least 3 characters).');
+                const fresh = await slots.query.refetch({ throwOnError: true });
+                if (!fresh.data?.slots?.some((s: Row) => s.start_time === validTime && s.available))
+                  throw Error('This slot is no longer available. Select another time.');
                 await hospitalWrite(`/hospital/appointments/${target.id}/reschedule`, 'post', {
                   appointment_date: newDate,
                   slot_start_time: validTime,
@@ -439,6 +453,7 @@ function RescheduleAppointmentModal({
       }
     >
       <SlotSelection
+        rescheduling
         dateLabel="New date (YYYY-MM-DD)"
         date={newDate}
         onDateChange={setNewDate}

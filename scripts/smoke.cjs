@@ -159,6 +159,22 @@ async function run() {
           json: { data: { ...fixtures[p], login_updated: true, login_setup_required: false } },
         });
       }
+      if (p === '/counter/quote' && request.method() === 'POST') {
+        // Checkout waits for the server quote. The fixture sells one batch at MRP.
+        const { items, discount = 0 } = request.postDataJSON();
+        const lines = items.map((item, index) => {
+          const gross = Math.round(med.medicine_batches[0].mrp * item.quantity * 100);
+          return {
+            name: med.name, batch: item.batch_id, quantity: item.quantity,
+            available: med.total_stock, version: 'qa', mode: 'RETAIL', gst: med.gst_rate,
+            list: gross, gross, total: gross - (index === 0 ? Math.round(discount * 100) : 0),
+          };
+        });
+        return route.fulfill({
+          headers: { 'access-control-allow-origin': '*' },
+          json: { data: { lines } },
+        });
+      }
       if (p === '/sales' && request.method() === 'POST' && failSale) {
         droppedKey = request.headers()['x-idempotency-key'];
         return route.abort('failed');
@@ -495,10 +511,11 @@ async function run() {
         ['Cost', '30'],
         ['MRP', '60'],
       ]);
-      assert.equal(await input('Selling price').inputValue(), '60');
+      await page.getByText(/New batches use MRP/).waitFor();
       await btn('Save & add stock').click();
       await page.waitForTimeout(350);
       assert.equal(last('/purchases').items[0].batch_number, 'B1');
+      assert.equal(last('/purchases').items[0].mrp, 60);
       await visit('/settings');
       await input('UPI ID').fill('pharmacy@upi');
       await btn('Save UPI ID').click();
@@ -559,7 +576,8 @@ async function run() {
       await page.waitForTimeout(400);
       assert.equal(last('/sales').payment_mode, 'credit');
       assert.equal(last('/sales').paid_amount, 105);
-      assert.equal(last('/sales').items[0].discount_pct, 10);
+      assert.equal(last('/sales').discount, 20);
+      assert.equal(last('/sales').items[0].discount_pct, 0);
       assert.equal(count('/sales'), 2);
       await selectProduct();
       failSale = true;
